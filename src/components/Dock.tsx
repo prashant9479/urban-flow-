@@ -157,7 +157,7 @@ export function Dock(props: DockProps) {
           <span aria-hidden="true" className="size-3 rounded-sm bg-[#ffd60a]" />
           Cars are yellow.
           <span aria-hidden="true" className="size-3 rounded-sm bg-stuck" />
-          Red cars have been stuck for 20 s. The line at each crossing is its light. Click a crossing to zoom in.
+          Red cars have been stuck for 20 s. A glowing road has a queue. Click a crossing to zoom in.
         </p>
         <details className="relative">
           <summary className="cursor-pointer font-extrabold text-sign">Recent</summary>

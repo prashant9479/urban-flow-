@@ -125,7 +125,7 @@ function Report({ result }: { result: BenchmarkResult }) {
     <>
       <div className="plate plate-blue p-6 sm:p-8">
         <h2 className="text-2xl font-extrabold leading-tight sm:text-4xl">{headline(result)}</h2>
-        <p className="mt-2 text-base">Both cities ran for 3 simulated minutes with the same traffic plan.</p>
+        <p className="mt-2 text-base">Average of 3 runs. In each, both cities got the same traffic for 3 simulated minutes, after a 30 second warm-up.</p>
       </div>
 
       <div className="plate divide-y divide-line px-5 py-3 sm:px-8">
@@ -135,6 +135,17 @@ function Report({ result }: { result: BenchmarkResult }) {
           smart={adaptive.avgJourneyTime}
           format={seconds}
           verdict={verdict(fixed.avgJourneyTime, adaptive.avgJourneyTime, 'seconds', 'shorter', 'longer')}
+        />
+        <RoadCompare
+          title="Cars waiting per road"
+          timer={fixed.avgQueuePerApproach}
+          smart={adaptive.avgQueuePerApproach}
+          format={(v) => v.toFixed(2)}
+          verdict={
+            adaptive.avgQueuePerApproach < fixed.avgQueuePerApproach
+              ? `${Math.round((1 - adaptive.avgQueuePerApproach / fixed.avgQueuePerApproach) * 100)}% shorter queues with smart lights`
+              : 'Queues are no shorter with smart lights'
+          }
         />
         <RoadCompare
           title="Longest wait"

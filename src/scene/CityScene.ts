@@ -19,6 +19,9 @@ const MAX_AMBULANCES = 16;
 const MAX_CORRIDORS = 32;
 const SIGNALS = 64;
 const MAX_DOTS = 600;
+const JAM_CARS = 6;
+const HEAVY_JAM_CARS = 10;
+const JAM = new THREE.Color('#ffb81c');
 const COMING = new THREE.Color('#38d6ff');
 const FULL = new THREE.Color('#ff3b30');
 const AMBULANCE = new THREE.Color('#ffffff');
@@ -58,6 +61,7 @@ interface City {
   signals: THREE.InstancedMesh;
   barriers: THREE.InstancedMesh;
   dots: THREE.InstancedMesh;
+  jams: THREE.InstancedMesh;
   alerts: THREE.InstancedMesh;
   closedTint: THREE.InstancedMesh;
   hover: THREE.Mesh;
@@ -209,6 +213,7 @@ export class CityScene implements Scene {
         signals: instanced(signalGeo, flat, SIGNALS, true),
         dots: instanced(dotGeo, flat, MAX_DOTS, true),
         alerts: instanced(ringGeo, this.own(new THREE.MeshBasicMaterial({ color: '#38d6ff', transparent: true, opacity: 0.85, depthWrite: false })), 16),
+        jams: instanced(tintGeo, seeThrough('#ffffff', 0.45), MAX_CORRIDORS, true),
         closedTint: instanced(tintGeo, tintMat, MAX_CORRIDORS),
         barriers: instanced(barrierGeo, lit, MAX_CORRIDORS * 2),
         hover,
@@ -432,6 +437,29 @@ export class CityScene implements Scene {
     if (city.dots.instanceColor) city.dots.instanceColor.needsUpdate = true;
   }
 
+  /** Glow on roads with a queue, so you can watch a jam spread to its neighbours */
+  private updateJams(city: City, state: CityState): void {
+    const g = state.engine.graph;
+    let jams = 0;
+    SCALE.setScalar(1);
+    for (const corridorId of g.corridorIds) {
+      let stopped = 0;
+      for (const edgeId of g.corridorToEdgeIds[corridorId]) {
+        for (const id of g.edges[edgeId].vehicleIds) if (state.engine.vehicles[id].speed < 0.5) stopped++;
+      }
+      const c = stopped >= JAM_CARS ? this.corridor(state, corridorId) : null;
+      if (!c || c.closed) continue;
+      Q.setFromAxisAngle(UP, c.angle);
+      POS.set((c.ax + c.bx) / 2, 0.35, (c.az + c.bz) / 2);
+      M.compose(POS, Q, SCALE);
+      city.jams.setMatrixAt(jams, M);
+      city.jams.setColorAt(jams++, stopped >= HEAVY_JAM_CARS ? FULL : JAM);
+    }
+    city.jams.count = jams;
+    city.jams.instanceMatrix.needsUpdate = true;
+    if (city.jams.instanceColor) city.jams.instanceColor.needsUpdate = true;
+  }
+
   private updateRoads(city: City, state: CityState): void {
     let tints = 0;
     let barriers = 0;
@@ -583,6 +611,7 @@ export class CityScene implements Scene {
       this.updateCars(city, state, this.twin.alpha, now);
       this.updateSignals(city, state);
       this.updateRoads(city, state);
+      this.updateJams(city, state);
       this.updateTalk(city, state, now);
       const r = this.rects[city.side];
       // the ground also runs up behind the signs, without moving the city
