@@ -73,14 +73,14 @@ export const Header: React.FC<HeaderProps> = ({
             <h1 className="font-serif text-2xl tracking-tight text-[#1C1B18] leading-none">
               UrbanFlow
             </h1>
-            <span className="hidden sm:inline-block text-xs font-medium text-[#615D54] border-l border-[#E4DDD0] pl-2.5">
+            <span className="hidden lg:inline-block text-xs font-medium text-[#615D54] border-l border-[#E4DDD0] pl-2.5 whitespace-nowrap">
               Smart City Traffic Simulator
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <div className="hidden md:flex items-center gap-2 text-xs font-mono tabular-nums text-[#615D54] bg-[#F6F3EC] border border-[#E4DDD0] rounded-md px-2.5 py-1">
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden md:flex items-center gap-2 text-xs font-mono tabular-nums text-[#615D54] bg-[#F6F3EC] border border-[#E4DDD0] rounded-md px-2.5 py-1 whitespace-nowrap shrink-0">
             <span
               className={`w-2 h-2 rounded-full ${
                 mode === 'ADAPTIVE_COORDINATED' ? 'bg-[#2D5A4C]' : 'bg-[#D49A3A]'
@@ -96,7 +96,7 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={onToggleSound}
             title={soundEnabled ? 'Mute sound effects' : 'Enable traffic & siren sound'}
             aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               soundEnabled
                 ? 'bg-[#FFFFFF] border-[#E4DDD0] text-[#1C1B18] hover:bg-[#F6F3EC]'
                 : 'bg-[#F6F3EC] border-[#E4DDD0] text-[#615D54] hover:text-[#1C1B18]'
@@ -114,7 +114,7 @@ export const Header: React.FC<HeaderProps> = ({
 
           <nav
             aria-label="Primary sections"
-            className="flex items-center bg-[#F6F3EC] border border-[#E4DDD0] rounded-lg p-0.5"
+            className="flex items-center bg-[#F6F3EC] border border-[#E4DDD0] rounded-lg p-0.5 shrink-0"
           >
             {navItems.map((item) => {
               const active = activeTab === item.id;
@@ -123,7 +123,7 @@ export const Header: React.FC<HeaderProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectTab(item.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-[#FFFFFF] text-[#1C1B18] shadow-xs border border-[#E4DDD0]/80'
                       : 'text-[#615D54] hover:text-[#1C1B18]'
