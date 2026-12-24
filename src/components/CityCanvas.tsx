@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Maximize2, ZoomIn } from 'lucide-react';
+import { Maximize2, Minimize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
 import { getNodeCoords, WORLD_SIZE } from '../engine/network';
 import {
@@ -12,6 +12,8 @@ interface CityCanvasProps {
   engineRef: React.MutableRefObject<UrbanFlowEngine>;
   roadClosureMode: boolean;
   onToggleCorridor: (corridorId: string) => void;
+  isExpanded?: boolean;
+  onToggleExpand?: () => void;
 }
 
 interface HoveredIntersection {
@@ -29,7 +31,8 @@ interface HoveredCorridor {
   screenY: number;
 }
 
-const WORLD_SPAN = WORLD_SIZE - 8;
+const TARGET_SPAN_X = 600;
+const TARGET_SPAN_Y = 556;
 
 // SUMO-inspired realistic fleet palette (dominant iconic yellow + realistic traffic cars)
 const CAR_PALETTE = [
@@ -127,6 +130,8 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   engineRef,
   roadClosureMode,
   onToggleCorridor,
+  isExpanded = false,
+  onToggleExpand,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -135,8 +140,27 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   const prevPhasesRef = useRef<Record<string, Phase>>({});
 
   const [zoomNodeId, setZoomNodeId] = useState<string | null>(null);
+  const [userZoom, setUserZoom] = useState<number>(1.0);
   const zoomNodeIdRef = useRef<string | null>(null);
   zoomNodeIdRef.current = zoomNodeId;
+  const userZoomRef = useRef<number>(1.0);
+  userZoomRef.current = userZoom;
+  const panOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const dragRef = useRef<{
+    active: boolean;
+    moved: boolean;
+    startX: number;
+    startY: number;
+    origPanX: number;
+    origPanY: number;
+  }>({
+    active: false,
+    moved: false,
+    startX: 0,
+    startY: 0,
+    origPanX: 0,
+    origPanY: 0,
+  });
 
   // Smooth animated camera state in world coordinates
   const camRef = useRef({
@@ -150,32 +174,34 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   const [hoveredCorridor, setHoveredCorridor] =
     useState<HoveredCorridor | null>(null);
 
-  const getBaseTransform = (cssWidth: number, cssHeight: number) => {
-    const padX = 12;
-    const padY = 8;
-    const baseScale = Math.max(
-      0.2,
-      Math.min(
-        (cssWidth - padX * 2) / WORLD_SPAN,
-        (cssHeight - padY * 2) / WORLD_SPAN
-      )
-    );
-    return { baseScale };
-  };
-
   const getCameraTransform = (cssWidth: number, cssHeight: number) => {
-    const { baseScale } = getBaseTransform(cssWidth, cssHeight);
-    const scale = baseScale * camRef.current.zoom;
-    const uScale = scale * 1.06;
+    const padX = 8;
+    const padY = 6;
+    const baseScaleY = Math.max(
+      0.25,
+      (cssHeight - padY * 2) / TARGET_SPAN_Y
+    );
+    const fitScaleX = Math.max(
+      baseScaleY,
+      (cssWidth - padX * 2) / TARGET_SPAN_X
+    );
+    const maxWideScaleX = baseScaleY * 1.92;
+    const wideScaleX = Math.min(fitScaleX, maxWideScaleX);
+
+    // Blend rectangular blocks smoothly back to 1:1 square aerial view when zoomed in
+    const camZoom = camRef.current.zoom;
+    const aspectBlend = Math.max(0, Math.min(1, 1 - (camZoom - 1) / 1.15));
+    const scaleY = baseScaleY * camZoom;
+    const scaleX = (baseScaleY + (wideScaleX - baseScaleY) * aspectBlend) * camZoom;
+    const uScale = scaleY * 1.04;
     const cx = camRef.current.cx;
     const cy = camRef.current.cy;
     return {
-      scale,
+      scaleX,
+      scaleY,
       uScale,
-      toScreenX: (wx: number) => cssWidth / 2 + (wx - cx) * scale,
-      toScreenY: (wy: number) => cssHeight / 2 + (wy - cy) * scale,
-      toWorldX: (sx: number) => cx + (sx - cssWidth / 2) / scale,
-      toWorldY: (sy: number) => cy + (sy - cssHeight / 2) / scale,
+      toScreenX: (wx: number) => cssWidth / 2 + (wx - cx) * scaleX,
+      toScreenY: (wy: number) => cssHeight / 2 + (wy - cy) * scaleY,
     };
   };
 
@@ -185,19 +211,21 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     const rect = canvas.getBoundingClientRect();
     const sx = clientX - rect.left;
     const sy = clientY - rect.top;
-    const { toWorldX, toWorldY } = getCameraTransform(rect.width, rect.height);
-    const wx = toWorldX(sx);
-    const wy = toWorldY(sy);
+    const { uScale, toScreenX, toScreenY } = getCameraTransform(
+      rect.width,
+      rect.height
+    );
 
     const engine = engineRef.current;
     const graph = engine.graph;
 
     let foundNode: Intersection | null = null;
+    const nodeHitRadius = Math.max(15, 22 * uScale);
     for (const id of graph.intersectionIds) {
       const node = graph.intersections[id];
-      const dx = wx - node.x;
-      const dy = wy - node.y;
-      if (Math.hypot(dx, dy) <= 23) {
+      const dx = sx - toScreenX(node.x);
+      const dy = sy - toScreenY(node.y);
+      if (Math.hypot(dx, dy) <= nodeHitRadius) {
         foundNode = node;
         break;
       }
@@ -233,22 +261,27 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       status: 'OPEN' | 'CLOSED';
     } | null = null;
 
+    const roadHitRadius = Math.max(12, 18 * uScale);
     for (const corridorId of graph.corridorIds) {
       const edgeIds = graph.corridorToEdgeIds[corridorId];
       const edge = graph.edges[edgeIds[0]];
       const a = getNodeCoords(graph, edge.fromNodeId);
       const b = getNodeCoords(graph, edge.toNodeId);
+      const ax = toScreenX(a.x);
+      const ay = toScreenY(a.y);
+      const bx = toScreenX(b.x);
+      const by = toScreenY(b.y);
 
-      const abx = b.x - a.x;
-      const aby = b.y - a.y;
+      const abx = bx - ax;
+      const aby = by - ay;
       const lenSq = abx * abx + aby * aby;
       if (lenSq === 0) continue;
-      const t = ((wx - a.x) * abx + (wy - a.y) * aby) / lenSq;
+      const t = ((sx - ax) * abx + (sy - ay) * aby) / lenSq;
       if (t < 0.14 || t > 0.86) continue;
-      const projX = a.x + t * abx;
-      const projY = a.y + t * aby;
-      const dist = Math.hypot(wx - projX, wy - projY);
-      if (dist <= 19) {
+      const projX = ax + t * abx;
+      const projY = ay + t * aby;
+      const dist = Math.hypot(sx - projX, sy - projY);
+      if (dist <= roadHitRadius) {
         foundCorridor = {
           corridorId,
           label: `${edge.fromNodeId} ↔ ${edge.toNodeId}`,
@@ -271,11 +304,74 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     }
   };
 
+  const resetCameraView = () => {
+    setZoomNodeId(null);
+    setUserZoom(1.0);
+    panOffsetRef.current = { x: 0, y: 0 };
+  };
+
+  const adjustManualZoom = (delta: number) => {
+    setZoomNodeId(null);
+    setUserZoom((prev) => {
+      const next = Math.max(1.0, Math.min(3.2, Number((prev + delta).toFixed(2))));
+      if (next <= 1.01) panOffsetRef.current = { x: 0, y: 0 };
+      return next;
+    });
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    const step = e.deltaY < 0 ? 0.22 : -0.22;
+    adjustManualZoom(step);
+  };
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    dragRef.current = {
+      active: true,
+      moved: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      origPanX: panOffsetRef.current.x,
+      origPanY: panOffsetRef.current.y,
+    };
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (dragRef.current.active && (userZoomRef.current > 1.02 || zoomNodeIdRef.current)) {
+      const dx = e.clientX - dragRef.current.startX;
+      const dy = e.clientY - dragRef.current.startY;
+      if (Math.hypot(dx, dy) > 4) {
+        dragRef.current.moved = true;
+        const canvas = canvasRef.current;
+        if (canvas) {
+          const rect = canvas.getBoundingClientRect();
+          const { scaleX, scaleY } = getCameraTransform(rect.width, rect.height);
+          panOffsetRef.current = {
+            x: Math.max(-240, Math.min(240, dragRef.current.origPanX - dx / scaleX)),
+            y: Math.max(-240, Math.min(240, dragRef.current.origPanY - dy / scaleY)),
+          };
+        }
+        return;
+      }
+    }
+    hitTest(e.clientX, e.clientY);
+  };
+
+  const handleMouseUp = () => {
+    dragRef.current.active = false;
+  };
+
   const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (dragRef.current.moved) {
+      dragRef.current.moved = false;
+      return;
+    }
     soundEngine.unlock();
     hitTest(e.clientX, e.clientY);
     if (hoveredIntersectionIdRef.current && !roadClosureMode) {
       const clickedId = hoveredIntersectionIdRef.current;
+      panOffsetRef.current = { x: 0, y: 0 };
+      setUserZoom(1.0);
       setZoomNodeId((prev) => (prev === clickedId ? null : clickedId));
       return;
     }
@@ -552,14 +648,16 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       if (!asphaltPattern) asphaltPattern = createAsphaltPattern(ctx);
       if (!grassPattern) grassPattern = createGrassPattern(ctx);
 
-      // Smoothly animate camera toward target (full grid or zoomed intersection)
+      // Smoothly animate camera toward target (full grid, manual zoom/pan, or focused intersection)
       const engine = engineRef.current;
       const graph = engine.graph;
       const zId = zoomNodeIdRef.current;
       const targetNode = zId ? graph.intersections[zId] : null;
-      const targetCx = targetNode ? targetNode.x : WORLD_SIZE / 2;
-      const targetCy = targetNode ? targetNode.y : WORLD_SIZE / 2;
-      const targetZoom = targetNode ? 2.55 : 1.0;
+      const targetCx =
+        (targetNode ? targetNode.x : WORLD_SIZE / 2) + panOffsetRef.current.x;
+      const targetCy =
+        (targetNode ? targetNode.y : WORLD_SIZE / 2) + panOffsetRef.current.y;
+      const targetZoom = targetNode ? 2.5 : userZoomRef.current;
 
       camRef.current.cx += (targetCx - camRef.current.cx) * 0.16;
       camRef.current.cy += (targetCy - camRef.current.cy) * 0.16;
@@ -568,8 +666,8 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       const dpr = window.devicePixelRatio || 1;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // Aerial landscaped base terrain
-      ctx.fillStyle = '#B8C4AE';
+      // Aerial landscaped grass terrain covering entire frame
+      ctx.fillStyle = grassPattern ?? '#658059';
       ctx.fillRect(0, 0, width, height);
 
       const { uScale, toScreenX, toScreenY } = getCameraTransform(width, height);
@@ -645,8 +743,8 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       };
 
       const wingCols = [
-        { x1: 6, x2: gridLeft - roadHalf - 4 },
-        { x1: gridRight + roadHalf + 4, x2: width - 6 },
+        { x1: 6, x2: colXs[0] - roadHalf - 3 },
+        { x1: colXs[3] + roadHalf + 3, x2: width - 6 },
       ];
       for (let w = 0; w < wingCols.length; w++) {
         const wing = wingCols[w];
@@ -1338,20 +1436,53 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          <div className="flex items-center border border-[#E4DDD0] bg-[#FFFFFF] rounded overflow-hidden">
+            <button
+              type="button"
+              onClick={() => adjustManualZoom(-0.3)}
+              title="Zoom Out"
+              aria-label="Zoom Out"
+              className="px-1.5 py-0.5 text-[#1C1B18] hover:bg-[#EFEAE0] cursor-pointer"
+            >
+              <ZoomOut className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={resetCameraView}
+              title="Fit Full Grid to Screen"
+              className="px-1.5 py-0.5 text-[10px] font-mono border-x border-[#E4DDD0] text-[#1C1B18] hover:bg-[#EFEAE0] cursor-pointer"
+            >
+              Fit
+            </button>
+            <button
+              type="button"
+              onClick={() => adjustManualZoom(0.3)}
+              title="Zoom In"
+              aria-label="Zoom In"
+              className="px-1.5 py-0.5 text-[#1C1B18] hover:bg-[#EFEAE0] cursor-pointer"
+            >
+              <ZoomIn className="w-3 h-3" />
+            </button>
+          </div>
+
           {zoomNodeId ? (
             <button
               type="button"
-              onClick={() => setZoomNodeId(null)}
+              onClick={resetCameraView}
               className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#1C1B18] text-[#FFFFFF] text-[10px] font-medium hover:bg-[#2B2A27] cursor-pointer"
             >
-              <Maximize2 className="w-3 h-3" />
-              <span>Focused: {zoomNodeId} • Full City</span>
+              <RotateCcw className="w-3 h-3" />
+              <span>Focused: {zoomNodeId} • Reset</span>
             </button>
           ) : (
             <button
               type="button"
-              onClick={() => setZoomNodeId('I-05')}
+              onClick={() => {
+                panOffsetRef.current = { x: 0, y: 0 };
+                setUserZoom(1.0);
+                setZoomNodeId('I-05');
+              }}
               title="Zoom into central intersection I-05"
               className="flex items-center gap-1 px-2 py-0.5 rounded border border-[#E4DDD0] bg-[#FFFFFF] text-[#1C1B18] text-[10px] font-medium hover:bg-[#EFEAE0] cursor-pointer"
             >
@@ -1360,24 +1491,53 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
             </button>
           )}
 
+          {onToggleExpand && (
+            <button
+              type="button"
+              onClick={onToggleExpand}
+              title={isExpanded ? 'Exit full screen map' : 'Expand map to fill screen'}
+              className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-medium cursor-pointer ${
+                isExpanded
+                  ? 'bg-[#2D5A4C] border-[#2D5A4C] text-[#FFFFFF]'
+                  : 'bg-[#FFFFFF] border-[#E4DDD0] text-[#1C1B18] hover:bg-[#EFEAE0]'
+              }`}
+            >
+              {isExpanded ? (
+                <>
+                  <Minimize2 className="w-3 h-3" />
+                  <span>Exit Full</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="w-3 h-3" />
+                  <span>Full Map</span>
+                </>
+              )}
+            </button>
+          )}
+
           {roadClosureMode ? (
             <span className="bg-[#C84B31] text-[#FFFFFF] text-[10px] font-semibold px-2 py-0.5 rounded">
               Click any street to block/reopen
             </span>
           ) : (
-            <span className="hidden xl:inline text-[11px] text-[#615D54]">
-              Click road to block • Click junction to zoom
+            <span className="hidden 2xl:inline text-[11px] text-[#615D54]">
+              Scroll to zoom • Click junction to focus
             </span>
           )}
         </div>
       </div>
 
-      <div ref={containerRef} className="relative flex-1 min-h-0 bg-[#B8C4AE]">
+      <div ref={containerRef} className="relative flex-1 min-h-0 bg-[#658059]">
         <canvas
           ref={canvasRef}
           onClick={handleClick}
-          onMouseMove={(e) => hitTest(e.clientX, e.clientY)}
+          onWheel={handleWheel}
+          onMouseDown={handleMouseDown}
+          onMouseMove={handleMouseMove}
+          onMouseUp={handleMouseUp}
           onMouseLeave={() => {
+            dragRef.current.active = false;
             hoveredCorridorIdRef.current = null;
             hoveredIntersectionIdRef.current = null;
             setHoveredCorridor(null);
@@ -1386,7 +1546,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           className={`w-full h-full block ${
             roadClosureMode || hoveredCorridor || hoveredIntersection
               ? 'cursor-pointer'
-              : 'cursor-default'
+              : userZoom > 1.02
+                ? 'cursor-grab'
+                : 'cursor-default'
           }`}
         />
 

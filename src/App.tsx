@@ -28,6 +28,7 @@ export function App() {
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [benchmarkTrial, setBenchmarkTrial] = useState<number>(0);
+  const [isMapExpanded, setIsMapExpanded] = useState<boolean>(false);
 
   const engineRef = useRef<UrbanFlowEngine>(
     new UrbanFlowEngine({
@@ -238,51 +239,63 @@ export function App() {
       )}
 
       <main
-        className={`flex-1 max-w-[1640px] w-full mx-auto px-3 sm:px-5 py-2.5 flex flex-col min-h-0 ${
+        className={`flex-1 w-full mx-auto px-2 sm:px-3 py-1.5 flex flex-col min-h-0 ${
           activeTab === 'live' ? 'lg:overflow-hidden' : 'overflow-y-auto'
         }`}
       >
         {activeTab === 'live' && (
-          <div className="flex-1 flex flex-col gap-2.5 min-h-0">
-            <div className="flex-1 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_350px] xl:grid-cols-[minmax(0,1fr)_370px] gap-3 min-h-0">
-              <div className="min-h-[440px] lg:min-h-0 h-full">
+          <div className="flex-1 flex flex-col gap-2 min-h-0">
+            <div
+              className={`flex-1 grid gap-2 min-h-0 ${
+                isMapExpanded
+                  ? 'grid-cols-1'
+                  : 'grid-cols-1 lg:grid-cols-[minmax(0,1fr)_316px] xl:grid-cols-[minmax(0,1fr)_330px]'
+              }`}
+            >
+              <div className="min-h-[460px] lg:min-h-0 h-full">
                 <CityCanvas
                   engineRef={engineRef}
                   roadClosureMode={roadClosureMode}
                   onToggleCorridor={handleToggleCorridor}
+                  isExpanded={isMapExpanded}
+                  onToggleExpand={() => setIsMapExpanded((v) => !v)}
                 />
               </div>
 
-              <div className="min-h-0 h-full">
-                <ControlPanel
-                  mode={mode}
-                  scenarioId={scenarioId}
-                  isPlaying={isPlaying}
-                  speed={speed}
-                  demandMultiplier={demandMultiplier}
-                  roadClosureMode={roadClosureMode}
-                  closedCorridorCount={telemetry.closedCorridorCount}
-                  events={telemetry.recentEvents}
-                  onChangeMode={handleChangeMode}
-                  onChangeScenario={handleChangeScenario}
-                  onTogglePlay={() => setIsPlaying((p) => !p)}
-                  onChangeSpeed={setSpeed}
-                  onReset={handleReset}
-                  onDispatchEmergency={handleDispatchEmergency}
-                  onToggleRoadClosureMode={() => setRoadClosureMode((v) => !v)}
-                  onChangeDemandMultiplier={handleChangeDemand}
-                  onRunBenchmarkShortcut={() => {
-                    setActiveTab('benchmark');
-                  }}
-                />
-              </div>
+              {!isMapExpanded && (
+                <div className="min-h-0 h-full">
+                  <ControlPanel
+                    mode={mode}
+                    scenarioId={scenarioId}
+                    isPlaying={isPlaying}
+                    speed={speed}
+                    demandMultiplier={demandMultiplier}
+                    roadClosureMode={roadClosureMode}
+                    closedCorridorCount={telemetry.closedCorridorCount}
+                    events={telemetry.recentEvents}
+                    onChangeMode={handleChangeMode}
+                    onChangeScenario={handleChangeScenario}
+                    onTogglePlay={() => setIsPlaying((p) => !p)}
+                    onChangeSpeed={setSpeed}
+                    onReset={handleReset}
+                    onDispatchEmergency={handleDispatchEmergency}
+                    onToggleRoadClosureMode={() => setRoadClosureMode((v) => !v)}
+                    onChangeDemandMultiplier={handleChangeDemand}
+                    onRunBenchmarkShortcut={() => {
+                      setActiveTab('benchmark');
+                    }}
+                  />
+                </div>
+              )}
             </div>
 
-            <KpiStrip
-              telemetry={telemetry}
-              liveBaseline={liveBaseline}
-              referenceBenchmark={benchmarkResult}
-            />
+            {!isMapExpanded && (
+              <KpiStrip
+                telemetry={telemetry}
+                liveBaseline={liveBaseline}
+                referenceBenchmark={benchmarkResult}
+              />
+            )}
           </div>
         )}
 

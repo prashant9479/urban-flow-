@@ -145,11 +145,11 @@ export const KpiStrip: React.FC<KpiStripProps> = ({
 
   return (
     <section aria-label="Live Performance Summary" className="shrink-0">
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
         {cards.map((card) => (
           <div
             key={card.label}
-            className="bg-[#FFFFFF] border border-[#E4DDD0] rounded-xl px-3.5 py-2 flex flex-col justify-between"
+            className="bg-[#FFFFFF] border border-[#E4DDD0] rounded-xl px-3 py-1.5 flex flex-col justify-between"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-[#615D54]">
@@ -174,7 +174,7 @@ export const KpiStrip: React.FC<KpiStripProps> = ({
             </div>
 
             <div className="mt-0.5 flex items-baseline justify-between gap-2">
-              <span className="font-mono tabular-nums text-xl font-semibold text-[#1C1B18] tracking-tight">
+              <span className="font-mono tabular-nums text-lg font-semibold text-[#1C1B18] tracking-tight">
                 {card.value}
               </span>
               <span className="font-mono tabular-nums text-[10px] text-[#615D54] shrink-0">

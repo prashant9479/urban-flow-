@@ -70,8 +70,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   };
 
   return (
-    <aside className="bg-[#FFFFFF] border border-[#E4DDD0] rounded-xl p-3.5 flex flex-col gap-2.5 h-full min-h-0 overflow-hidden">
-      <div className="flex items-center justify-between border-b border-[#E4DDD0] pb-2 shrink-0">
+    <aside className="bg-[#FFFFFF] border border-[#E4DDD0] rounded-xl p-3 flex flex-col gap-2 h-full min-h-0 overflow-hidden">
+      <div className="flex items-center justify-between border-b border-[#E4DDD0] pb-1.5 shrink-0">
         <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#1C1B18]">
           Traffic Controls
         </h2>
