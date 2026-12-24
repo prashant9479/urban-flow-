@@ -17,3 +17,7 @@ Thumbs.db
 !.vscode/extensions.json
 .idea/
 coverage/
+
+# Cloudflare Wrangler local state
+.wrangler/
+.dev.vars*
