@@ -173,8 +173,8 @@ export const KpiStrip: React.FC<KpiStripProps> = ({
               )}
             </div>
 
-            <div className="mt-0.5 flex items-baseline justify-between gap-2">
-              <span className="font-mono tabular-nums text-lg font-semibold text-[#1C1B18] tracking-tight">
+            <div className="mt-0.5 flex items-baseline justify-between gap-1.5">
+              <span className="font-mono tabular-nums text-[17px] font-semibold text-[#1C1B18] tracking-tight whitespace-nowrap">
                 {card.value}
               </span>
               <span className="font-mono tabular-nums text-[10px] text-[#615D54] shrink-0">
