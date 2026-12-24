@@ -3,6 +3,7 @@
  * and the React UI (src/components). Change only if all three sides change with it.
  */
 import type { UrbanFlowEngine } from '../engine/simulation';
+import type { SignalMemory } from './junction';
 import type { BenchmarkResult, ScenarioId } from '../engine/types';
 
 export type Side = 'timer' | 'smart';
@@ -19,6 +20,12 @@ export interface CityState {
   carsHome: number;
   /** vehicle id -> seconds it has been stopped without moving off (cleared when speed > 2) */
   stoppedFor: Map<string, number>;
+  /** why each light changed */
+  signals?: SignalMemory;
+  /** cars that changed path, and why */
+  routes?: RouteMemory;
+  /** what an operator should know about, newest first */
+  alerts?: AlertMemory;
 }
 
 export interface ActionResult {
@@ -50,6 +57,8 @@ export interface Twin {
   toggleRoad(corridorId: string): ActionResult;
   /** Applies to both cities. ok=false means it is queued waiting to enter */
   sendAmbulance(): ActionResult;
+  /** Two at once, from different sides, in both cities */
+  sendTwoAmbulances(): ActionResult;
   closedRoads(): string[];
 }
 
@@ -109,4 +118,95 @@ export interface Scene {
   focusJunction(nodeId: string | null): void;
   project(side: Side, nodeId: string): { x: number; y: number };
   dispose(): void;
+}
+
+/* ---------- cameras and route log (control room) ---------- */
+
+/** The side of the junction the cars come from */
+export type ApproachSide = 'north' | 'south' | 'west' | 'east';
+export interface CameraShot {
+  side: Side;
+  nodeId: string;
+  from: ApproachSide;
+}
+export interface Detection {
+  vehicleId: string;
+  kind: 'car' | 'ambulance';
+  stopped: boolean;
+  /** 0..1 of the image, top-left origin */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+export interface CameraFrame {
+  detections: Detection[];
+  seen: number;
+  stopped: number;
+}
+/** CityScene implements this as well as Scene */
+export interface CameraRig {
+  /** Fixed pixel size, pixel ratio 1; replaces resize() for this instance */
+  setupCameras(width: number, height: number): void;
+  /** Once per animation frame, after twin.advance and before any shoot */
+  beginCameraFrame(): void;
+  /** Renders and copies the image into target (scaled to fit its canvas). Draws no boxes */
+  shoot(shot: CameraShot, target: CanvasRenderingContext2D, options?: { withoutCars?: boolean }): CameraFrame;
+}
+
+export type RerouteCause = 'blocked' | 'queue' | 'quicker';
+export interface RouteChange {
+  id: number;
+  tick: number;
+  vehicleId: string;
+  kind: 'car' | 'ambulance';
+  /** junction where the old and new routes split */
+  nodeId: string;
+  cause: RerouteCause;
+  avoidedCorridorId: string | null;
+  carsOnAvoided: number;
+  /** remaining route from the split, before and after */
+  fromEdgeIds: string[];
+  toEdgeIds: string[];
+  /** new minus old; may be negative */
+  extraMetres: number;
+  /** plain English, street names only */
+  text: string;
+}
+export interface RouteMemory {
+  seen: Map<string, { route: string[]; index: number }>;
+  /** newest first, at most 100 */
+  changes: RouteChange[];
+  total: number;
+}
+
+/* ---------- counting cars from the picture (src/scene/carCounter.ts) ---------- */
+
+export interface PixelCount {
+  /** cars found in the picture alone, never from the simulator */
+  counted: number;
+  /** 1 = differs from the empty road; one byte per pixel, width * height */
+  mask: Uint8Array;
+}
+
+/* ---------- control room alerts (src/sim/alerts.ts) ---------- */
+
+export type AlertKind = 'blocked' | 'reopened' | 'jam' | 'ambulance-sent' | 'ambulance-arrived';
+export interface Alert {
+  id: number;
+  tick: number;
+  kind: AlertKind;
+  /** the junction whose cameras show it best */
+  nodeId: string;
+  /** plain English, street names only */
+  text: string;
+}
+export interface AlertMemory {
+  /** newest first, at most 50 */
+  list: Alert[];
+  total: number;
+  /** roads already reported as jammed, cleared when the jam ends */
+  jammed: Set<string>;
+  closed: Set<string>;
+  ambulances: Set<string>;
 }

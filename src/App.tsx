@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
-import { CityStage } from './components/CityStage';
+import { CityStage, type StageMode } from './components/CityStage';
+import { ButterflyView } from './components/ButterflyView';
+import { DriverView } from './components/DriverView';
+import { ControlRoom } from './components/ControlRoom';
 import { Dock } from './components/Dock';
+import { Tour, tourSeen } from './components/Tour';
 import { GuideView } from './components/GuideView';
 import { type ActiveTab, Header } from './components/Header';
 import { ResultsView } from './components/ResultsView';
@@ -28,13 +32,27 @@ export function App() {
   const [demand, setDemand] = useState(1);
   const [playing, setPlaying] = useState(true);
   const [speed, setSpeed] = useState<Speed>(1);
+  const [extra, setExtra] = useState<'car' | 'butterfly' | null>(null);
+  const [cameraNode, setCameraNode] = useState('I-05');
   const [blockMode, setBlockMode] = useState(false);
   const [previewRoad, setPreviewRoad] = useState<string | null>(null);
   const [soundOn, setSoundOn] = useState(false);
   const [talking, setTalking] = useState(true);
+  const [tour, setTour] = useState(() => !tourSeen());
+  // the cities wait while the tour is being read
+  useEffect(() => {
+    if (!tour) return;
+    twin.playing = false;
+    return () => {
+      twin.playing = true;
+    };
+  }, [tour, twin]);
+  const [mode, setMode] = useState<StageMode>('live');
+  const leaveMode = useCallback(() => setMode('live'), []);
   const [race, setRace] = useState(0);
   const [racing, setRacing] = useState(false);
   const endRace = useCallback(() => setRacing(false), []);
+  const [twoRace, setTwoRace] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [, setRevision] = useState(0);
   const messageTimer = useRef<number | undefined>(undefined);
@@ -58,6 +76,7 @@ export function App() {
     // this situation brings its own ambulance, so chase that one
     if (id === 'SC-03') {
       setRacing(true);
+      setTwoRace(false);
       setRace((n) => n + 1);
     }
     refresh();
@@ -74,16 +93,25 @@ export function App() {
     say(result.message);
     refresh();
   };
-  const sendAmbulance = () => {
-    // one ambulance at a time, so the stopwatches mean something
-    if (racing) return say('The ambulance is still on its way');
+  const sendAmbulance = (two: boolean) => {
+    // one race at a time, so the stopwatches mean something
+    if (racing) return say(twoRace ? 'The ambulances are still on their way' : 'The ambulance is still on its way');
     setRacing(true);
+    setTwoRace(two);
     setRace((n) => n + 1);
     soundEngine.unlock();
     soundEngine.playEmergencyDispatch();
-    say(twin.sendAmbulance().message);
+    say((two ? twin.sendTwoAmbulances() : twin.sendAmbulance()).message);
     refresh();
   };
+  const togglePlay = () => {
+    twin.playing = !playing;
+    setPlaying(!playing);
+  };
+  const openCameras = useCallback((nodeId: string) => {
+    setCameraNode(nodeId);
+    setActiveTab('control');
+  }, []);
   const toggleSound = () => {
     soundEngine.unlock();
     soundEngine.setEnabled(!soundOn);
@@ -92,12 +120,17 @@ export function App() {
 
   return (
     <div className="flex min-h-[100dvh] flex-col lg:h-[100dvh] lg:overflow-hidden">
-      <Header activeTab={activeTab} onSelectTab={setActiveTab} soundOn={soundOn} onToggleSound={toggleSound} />
+      {tour && <Tour onClose={() => setTour(false)} />}
+      <Header activeTab={activeTab} onSelectTab={(tab) => {
+          setMode('live');
+          setExtra(null);
+          setActiveTab(tab);
+        }} soundOn={soundOn} onToggleSound={toggleSound} />
 
-      {activeTab === 'city' && (
+      {activeTab === 'city' && !extra && (
         <main className="flex min-h-0 flex-1 flex-col">
-          <CityStage twin={twin} blockMode={blockMode} previewRoad={previewRoad} race={racing ? race : 0} talking={talking} onRaceEnd={endRace} onRoadClick={toggleRoad} />
-          <Dock
+          <CityStage twin={twin} mode={mode} onLeaveMode={leaveMode} blockMode={blockMode} previewRoad={previewRoad} race={racing ? race : 0} twoRace={twoRace} talking={talking} onRaceEnd={endRace} onRoadClick={toggleRoad} onOpenCameras={openCameras} />
+          {mode === 'live' && <Dock
             scenarioId={scenarioId}
             demand={demand}
             playing={playing}
@@ -108,10 +141,7 @@ export function App() {
             message={message}
             onScenario={changeScenario}
             onDemand={changeDemand}
-            onTogglePlay={() => {
-              twin.playing = !playing;
-              setPlaying(!playing);
-            }}
+            onTogglePlay={togglePlay}
             onSpeed={(s) => {
               twin.speed = s;
               setSpeed(s);
@@ -126,16 +156,52 @@ export function App() {
             }}
             onToggleRoad={toggleRoad}
             onPreviewRoad={setPreviewRoad}
-            onAmbulance={sendAmbulance}
+            onAmbulance={() => sendAmbulance(false)}
+            onTwoAmbulances={() => sendAmbulance(true)}
             talking={talking}
             onToggleTalking={() => setTalking(!talking)}
-          />
+            onGame={() => {
+              setRacing(false);
+              setBlockMode(false);
+              setMode('game');
+            }}
+            onFlood={() => {
+              setRacing(false);
+              setBlockMode(false);
+              setMode('flood');
+            }}
+            onDriver={() => {
+              setRacing(false);
+              setExtra('car');
+            }}
+            onButterfly={() => {
+              setRacing(false);
+              setExtra('butterfly');
+            }}
+            onStress={() => {
+              setRacing(false);
+              setBlockMode(false);
+              setMode('stress');
+            }}
+          />}
+        </main>
+      )}
+
+      {activeTab === 'city' && extra && (
+        <main className="min-h-0 flex-1 overflow-y-auto p-4">
+          {extra === 'car' ? (
+            <DriverView twin={twin} onLeave={() => setExtra(null)} />
+          ) : (
+            <ButterflyView demand={demand} onLeave={() => setExtra(null)} />
+          )}
         </main>
       )}
 
       {activeTab !== 'city' && (
         <main className="min-h-0 flex-1 overflow-y-auto p-4">
-          {activeTab === 'results' ? (
+          {activeTab === 'control' ? (
+            <ControlRoom twin={twin} playing={playing} onTogglePlay={togglePlay} nodeId={cameraNode} onSelectNode={setCameraNode} />
+          ) : activeTab === 'results' ? (
             <ResultsView
               scenarioId={scenarioId}
               demand={demand}

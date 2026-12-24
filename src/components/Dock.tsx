@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Ambulance, ArrowCounterClockwise, Barricade, Broadcast, Pause, Play } from '@phosphor-icons/react';
+import { Ambulance, ArrowCounterClockwise, Barricade, Broadcast, Butterfly, Car, CloudRain, GameController, Pause, Play, Warning } from '@phosphor-icons/react';
 import type { ScenarioId } from '../engine/types';
 import { TRAFFIC_DEMAND, type Speed, type Traffic } from '../sim/contract';
 import { listRoads } from '../sim/names';
@@ -59,8 +59,14 @@ export interface DockProps {
   onToggleRoad: (corridorId: string) => void;
   onPreviewRoad: (corridorId: string | null) => void;
   onAmbulance: () => void;
+  onTwoAmbulances: () => void;
   talking: boolean;
   onToggleTalking: () => void;
+  onGame: () => void;
+  onStress: () => void;
+  onFlood: () => void;
+  onDriver: () => void;
+  onButterfly: () => void;
 }
 
 export function Dock(props: DockProps) {
@@ -85,10 +91,20 @@ export function Dock(props: DockProps) {
           <Barricade weight="fill" size={20} />
           {props.blockMode ? 'Done blocking' : 'Block a road'}
         </button>
-        <button type="button" onClick={props.onAmbulance} className={`${BUTTON} bg-sign text-white hover:bg-sign-deep`}>
-          <Ambulance weight="fill" size={20} />
-          Send ambulance
-        </button>
+        <div className="flex gap-0.5">
+          <button type="button" onClick={props.onAmbulance} className={`${BUTTON} bg-sign text-white hover:bg-sign-deep`}>
+            <Ambulance weight="fill" size={20} />
+            Send ambulance
+          </button>
+          <button
+            type="button"
+            aria-label="Send two ambulances"
+            onClick={props.onTwoAmbulances}
+            className={`${BUTTON} bg-sign text-white hover:bg-sign-deep`}
+          >
+            Send two
+          </button>
+        </div>
         <button
           type="button"
           aria-pressed={props.talking}
@@ -97,6 +113,26 @@ export function Dock(props: DockProps) {
         >
           <Broadcast weight="fill" size={20} />
           Lights talking
+        </button>
+        <button type="button" onClick={props.onGame} className={PLAIN}>
+          <GameController weight="fill" size={20} />
+          Beat the smart light
+        </button>
+        <button type="button" onClick={props.onStress} className={PLAIN}>
+          <Warning weight="fill" size={20} />
+          Weakest road
+        </button>
+        <button type="button" onClick={props.onFlood} className={PLAIN}>
+          <CloudRain weight="fill" size={20} />
+          Flood
+        </button>
+        <button type="button" onClick={props.onDriver} className={PLAIN}>
+          <Car weight="fill" size={20} />
+          Sit inside one car
+        </button>
+        <button type="button" onClick={props.onButterfly} className={PLAIN}>
+          <Butterfly weight="fill" size={20} />
+          Butterfly effect
         </button>
         <div className="flex items-center gap-2">
           <span className="text-sm text-ink-soft">Traffic</span>

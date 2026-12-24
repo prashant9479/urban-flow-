@@ -22,8 +22,8 @@ const C = {
   water: '#5f8ea0',
   lot: '#797d84',
   stripe: '#dcdedf',
-  parked: ['#e9eaec', '#3d434b', '#9aa0a8', '#2f4f7a', '#b9bdc2'],
-  glass: '#232b33',
+  parked: ['#e9eaec', '#3d434b', '#9aa0a8', '#b9bdc2'],
+  glass: '#2b2b2e',
   wall: '#d8d4ca',
   trim: '#e9e8e3',
   roofGrey: '#96989a',
@@ -362,7 +362,7 @@ export function buildCarBody(): THREE.BufferGeometry {
 
 export function buildCarDetail(): THREE.BufferGeometry {
   const g = new Geo();
-  g.box(-0.4, 3.4, 0, 5.4, 1.5, 4.6, '#24394a');
+  g.box(-0.4, 3.4, 0, 5.4, 1.5, 4.6, '#2b2b2e');
   g.box(0, 0.3, 0, 10.2, 0.5, 6, '#1d2830');
   g.box(-0.4, 5.25, 0, 1.2, 0.5, 2.4, '#1d2830');
   g.box(4.72, 1.9, 1.7, 0.12, 0.7, 1.0, '#fffbe0');
@@ -375,10 +375,20 @@ export function buildAmbulance(): THREE.BufferGeometry {
   g.box(-1.6, 1.1, 0, 8.6, 5.2, 6, '#ffffff');
   g.box(4.6, 1.1, 0, 3.8, 3.8, 5.8, '#ffffff');
   g.box(5.2, 4.9, 0, 2.4, 0.3, 5, '#24394a');
-  g.box(-1.6, 2.6, 0, 8.7, 1.1, 6.1, '#f2392f');
+  g.box(-1.6, 2.6, 0, 8.7, 0.5, 6.1, '#f2392f');
   g.flat(-2.6, 6.36, 0, 1.3, 4, '#f2392f');
   g.flat(-2.6, 6.37, 0, 4, 1.3, '#f2392f');
   for (const x of [-4, 4]) for (const z of [-2.7, 2.7]) g.box(x, 0, z, 2.3, 2.1, 1, '#1d2830');
+  return g.build();
+}
+
+/** Junction camera and its pole. The origin is on the ground under the lens; the pole stands just behind it */
+export function buildCameraPole(height: number): THREE.BufferGeometry {
+  const g = new Geo();
+  g.box(1.5, 0, 1.5, 0.8, height, 0.8, '#5d636a');
+  g.box(0.75, height - 0.3, 0.75, 1.5, 0.4, 1.5, '#5d636a');
+  // small enough to sit inside the camera's near plane, so it never blocks its own shot
+  g.box(0, height - 0.8, 0, 2, 1.6, 1.6, '#e9e8e3');
   return g.build();
 }
 

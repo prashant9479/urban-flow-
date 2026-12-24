@@ -1,6 +1,6 @@
 import { SpeakerHigh, SpeakerSlash } from '@phosphor-icons/react';
 
-export type ActiveTab = 'city' | 'results' | 'guide';
+export type ActiveTab = 'city' | 'control' | 'results' | 'guide';
 
 export function formatSimTime(seconds: number): string {
   const mins = Math.floor(seconds / 60);
@@ -10,6 +10,7 @@ export function formatSimTime(seconds: number): string {
 
 const TABS: { id: ActiveTab; label: string }[] = [
   { id: 'city', label: 'City' },
+  { id: 'control', label: 'Control room' },
   { id: 'results', label: 'Results' },
   { id: 'guide', label: 'How it works' },
 ];

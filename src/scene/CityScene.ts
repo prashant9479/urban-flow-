@@ -1,10 +1,24 @@
 /** Renders the two toy cities (timer lights and smart lights) into one canvas. */
+import { createFloodLayer, type FloodLayer } from './floodLayer';
+import { aimDriver, createDriverCamera, createSignalPost, type DriverState } from './driverCamera';
+import type { Flood } from '../sim/flood';
 import * as THREE from 'three';
-import type { CityState, PickHit, Scene, Side, Twin } from '../sim/contract';
+import type {
+  CameraFrame,
+  CameraRig,
+  CameraShot,
+  CityState,
+  Detection,
+  PickHit,
+  Scene,
+  Side,
+  Twin,
+} from '../sim/contract';
 import { HEADING, poseOnRoute, routeDistances, type Pose } from './carPath';
 import {
   buildAmbulance,
   buildBarrier,
+  buildCameraPole,
   buildCarBody,
   buildCarDetail,
   buildCityGeometry,
@@ -12,8 +26,20 @@ import {
   CITY_HALF,
   ROAD_W,
 } from './cityModel';
+import {
+  aimApproach,
+  APPROACH_DIRECTION,
+  CAMERA_FAR,
+  CAMERA_FOV,
+  CAMERA_HEIGHT,
+  CAMERA_NEAR,
+  CAMERA_OFFSET,
+  inRange,
+  projectCar,
+} from './junctionCamera';
 
 const DIVIDER = '#14212b';
+const HAZE = '#c3ced6';
 const MAX_CARS = 320;
 const MAX_AMBULANCES = 16;
 const MAX_CORRIDORS = 32;
@@ -22,7 +48,7 @@ const MAX_DOTS = 600;
 const JAM_CARS = 6;
 const HEAVY_JAM_CARS = 10;
 const JAM = new THREE.Color('#ffb81c');
-const COMING = new THREE.Color('#38d6ff');
+const SHADE = new THREE.Color();
 const FULL = new THREE.Color('#ff3b30');
 const AMBULANCE = new THREE.Color('#ffffff');
 const FOV = 20;
@@ -32,12 +58,12 @@ const FLY_SECONDS = 0.8;
 const FOCUS_ZOOM = 0.21;
 const STUCK_SECONDS = 20;
 
-const TAXI = new THREE.Color('#ffd60a');
+const CAR = new THREE.Color('#ffd60a');
 const STUCK = new THREE.Color('#f2392f');
 const GREEN = new THREE.Color('#17c37b');
 const YELLOW = new THREE.Color('#ffc52e');
 const BEACON_RED = new THREE.Color('#ff3b30');
-const BEACON_BLUE = new THREE.Color('#2f7bff');
+const BEACON_WHITE = new THREE.Color('#ffffff');
 
 const M = new THREE.Matrix4();
 const Q = new THREE.Quaternion();
@@ -47,6 +73,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 const POSE: Pose = { x: 0, z: 0, a: 0 };
 
 interface City {
+  flood: FloodLayer;
   /** last drawn ambulance position, for the chase camera */
   amb?: { x: number; z: number };
   side: Side;
@@ -59,6 +86,7 @@ interface City {
   beacon: THREE.InstancedMesh;
   ring: THREE.InstancedMesh;
   signals: THREE.InstancedMesh;
+  poles: THREE.InstancedMesh;
   barriers: THREE.InstancedMesh;
   dots: THREE.InstancedMesh;
   jams: THREE.InstancedMesh;
@@ -82,7 +110,7 @@ interface View {
   zoom: number;
 }
 
-export class CityScene implements Scene {
+export class CityScene implements Scene, CameraRig {
   static isSupported(): boolean {
     try {
       return !!document.createElement('canvas').getContext('webgl2');
@@ -94,7 +122,53 @@ export class CityScene implements Scene {
   private renderer: THREE.WebGLRenderer;
   private camera = new THREE.PerspectiveCamera(FOV, 1, 100, 9000);
   private cities: City[];
+  /** Junction cameras: separate from the aerial one, which has a far near plane and a different up */
+  private junctionCamera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, CAMERA_NEAR, CAMERA_FAR);
   private disposables: { dispose(): void }[] = [];
+  private flood: Flood | null = null;
+  private driverCamera = createDriverCamera();
+  private drivers: Record<Side, { state: DriverState | null; at: number }> = {
+    timer: { state: null, at: 0 },
+    smart: { state: null, at: 0 },
+  };
+  private signalPost: ReturnType<typeof createSignalPost> | null = null;
+
+  setFlood(flood: Flood | null): void {
+    this.flood = flood;
+    for (const city of this.cities) city.flood.group.visible = !!flood;
+  }
+
+  /** The view from one car's driver seat. Call after beginCameraFrame */
+  shootDriver(side: Side, vehicleId: string, target: CanvasRenderingContext2D): boolean {
+    const city = this.cities.find((c) => c.side === side)!;
+    const engine = this.twin ? this.state(side).engine : null;
+    const v = engine?.vehicles[vehicleId];
+    const to = city.cur.get(vehicleId);
+    if (!this.twin || !engine || !v || to === undefined) return false;
+
+    const from = city.prev.get(vehicleId) ?? to;
+    poseOnRoute(engine, v, from + (to - from) * this.twin.alpha, POSE);
+    const driver = this.drivers[side];
+    const now = performance.now();
+    driver.state = aimDriver(this.driverCamera, POSE, driver.state, (now - driver.at) / 1000, this.reducedMotion);
+    driver.at = now;
+
+    const aspect = this.width / this.height;
+    if (this.driverCamera.aspect !== aspect) {
+      this.driverCamera.aspect = aspect;
+      this.driverCamera.updateProjectionMatrix();
+    }
+    const post = (this.signalPost ??= this.own(createSignalPost()));
+    post.show(engine, v);
+    city.scene.add(post.object);
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, this.width, this.height);
+    this.renderer.render(city.scene, this.driverCamera);
+    city.scene.remove(post.object);
+    // copy in the same task, before the drawing buffer is cleared
+    target.drawImage(this.renderer.domElement, 0, 0, target.canvas.width, target.canvas.height);
+    return true;
+  }
   private twin: Twin | null = null;
   private unsubscribe: (() => void) | null = null;
   private generation = -1;
@@ -111,6 +185,19 @@ export class CityScene implements Scene {
   private focused: string | null = null;
   private hovered: string | null = null;
   private following = false;
+  private panel = 0;
+  private stress: Record<Side, Map<string, number>> | null = null;
+
+  /** Keep this many pixels free at the right of each city (side by side only) */
+  setPanel(px: number): void {
+    this.panel = px;
+    this.layout();
+  }
+
+  /** Colour each road by how much closing it hurts (0..1); null shows live jams again */
+  setStress(levels: Record<Side, Map<string, number>> | null): void {
+    this.stress = levels;
+  }
 
   private talking = false;
 
@@ -142,6 +229,7 @@ export class CityScene implements Scene {
     const detailGeo = this.own(buildCarDetail());
     const ambulanceGeo = this.own(buildAmbulance());
     const barrierGeo = this.own(buildBarrier());
+    const poleGeo = this.own(buildCameraPole(CAMERA_HEIGHT));
     const blobGeo = this.own(new THREE.PlaneGeometry(10.6, 6.4).rotateX(-Math.PI / 2));
     const signalGeo = this.own(new THREE.BoxGeometry(1.8, 0.5, 14.6));
     const beaconGeo = this.own(new THREE.BoxGeometry(1.6, 1.4, 5));
@@ -179,6 +267,10 @@ export class CityScene implements Scene {
       scene.add(sun);
       this.disposables.push(sun);
 
+      const flood = createFloodLayer();
+      flood.group.visible = false;
+      scene.add(flood.group);
+      this.disposables.push(flood);
       const town = new THREE.Mesh(cityGeo, lit);
       town.castShadow = town.receiveShadow = true;
       scene.add(town);
@@ -187,7 +279,7 @@ export class CityScene implements Scene {
         const mesh = new THREE.InstancedMesh(geo, mat, count);
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         mesh.frustumCulled = false;
-        if (coloured) for (let i = 0; i < count; i++) mesh.setColorAt(i, TAXI);
+        if (coloured) for (let i = 0; i < count; i++) mesh.setColorAt(i, CAR);
         mesh.count = 0;
         scene.add(mesh);
         this.disposables.push(mesh);
@@ -201,6 +293,7 @@ export class CityScene implements Scene {
       const body = instanced(bodyGeo, lit, MAX_CARS, true);
       body.receiveShadow = true;
       return {
+        flood,
         side,
         scene,
         sun,
@@ -211,8 +304,9 @@ export class CityScene implements Scene {
         ambulance: instanced(ambulanceGeo, lit, MAX_AMBULANCES),
         beacon: instanced(beaconGeo, flat, MAX_AMBULANCES, true),
         signals: instanced(signalGeo, flat, SIGNALS, true),
+        poles: instanced(poleGeo, lit, SIGNALS),
         dots: instanced(dotGeo, flat, MAX_DOTS, true),
-        alerts: instanced(ringGeo, this.own(new THREE.MeshBasicMaterial({ color: '#38d6ff', transparent: true, opacity: 0.85, depthWrite: false })), 16),
+        alerts: instanced(ringGeo, this.own(new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, depthWrite: false })), 16),
         jams: instanced(tintGeo, seeThrough('#ffffff', 0.45), MAX_CORRIDORS, true),
         closedTint: instanced(tintGeo, tintMat, MAX_CORRIDORS),
         barriers: instanced(barrierGeo, lit, MAX_CORRIDORS * 2),
@@ -277,11 +371,15 @@ export class CityScene implements Scene {
         const across = ROAD_W / 4;
         M.makeRotationY(-Math.atan2(dy, dx));
         M.setPosition(node.x - CENTRE - dx * off - dy * across, 0.5, node.y - CENTRE - dy * off + dx * across);
-        city.signals.setMatrixAt(i++, M);
+        city.signals.setMatrixAt(i, M);
+        // one camera on a pole per approach
+        M.setPosition(node.x - CENTRE + (dx - dy) * CAMERA_OFFSET, 0, node.y - CENTRE + (dy + dx) * CAMERA_OFFSET);
+        city.poles.setMatrixAt(i++, M);
       }
     }
-    city.signals.count = i;
+    city.signals.count = city.poles.count = i;
     city.signals.instanceMatrix.needsUpdate = true;
+    city.poles.instanceMatrix.needsUpdate = true;
   }
 
   private updateSignals(city: City, state: CityState): void {
@@ -300,6 +398,21 @@ export class CityScene implements Scene {
     if (city.signals.instanceColor) city.signals.instanceColor.needsUpdate = true;
   }
 
+  /**
+   * Writes where a car is drawn (between the last two ticks) into POSE.
+   * Returns its size factor (it grows in and shrinks out at the edge of the city); 0 means not drawn.
+   */
+  private drawnPose(city: City, engine: CityState['engine'], id: string, alpha: number): number {
+    const v = engine.vehicles[id];
+    const target = city.cur.get(id);
+    if (!v || target === undefined) return 0;
+    const from = city.prev.get(id);
+    const distance = from === undefined ? target : from + (target - from) * alpha;
+    if (distance < 0) return 0;
+    poseOnRoute(engine, v, distance, POSE);
+    return Math.max(0, Math.min(1, (CITY_HALF - 3 - Math.max(Math.abs(POSE.x), Math.abs(POSE.z))) / 10));
+  }
+
   private updateCars(city: City, state: CityState, alpha: number, now: number): void {
     const engine = state.engine;
     let cars = 0;
@@ -307,16 +420,10 @@ export class CityScene implements Scene {
     const flash = Math.floor(now / 160) % 2 === 0;
     const pulse = this.reducedMotion ? 1 : 1 + 0.18 * Math.sin(now / 140);
 
-    for (const [id, target] of city.cur) {
-      const v = engine.vehicles[id];
-      if (!v) continue;
-      const from = city.prev.get(id);
-      const distance = from === undefined ? target : from + (target - from) * alpha;
-      if (distance < 0) continue;
-      poseOnRoute(engine, v, distance, POSE);
-      // grow in and shrink out at the edge of the city
-      const edgeFade = Math.max(0, Math.min(1, (CITY_HALF - 3 - Math.max(Math.abs(POSE.x), Math.abs(POSE.z))) / 10));
+    for (const id of city.cur.keys()) {
+      const edgeFade = this.drawnPose(city, engine, id, alpha);
       if (edgeFade <= 0) continue;
+      const v = engine.vehicles[id];
       Q.setFromAxisAngle(UP, -POSE.a);
       POS.set(POSE.x, 0.25, POSE.z);
       SCALE.setScalar(edgeFade);
@@ -330,7 +437,7 @@ export class CityScene implements Scene {
         POS.set(POSE.x + Math.cos(POSE.a) * 1.5, 8.4, POSE.z + Math.sin(POSE.a) * 1.5);
         M.compose(POS, Q, SCALE);
         city.beacon.setMatrixAt(ambulances, M);
-        city.beacon.setColorAt(ambulances, flash ? BEACON_RED : BEACON_BLUE);
+        city.beacon.setColorAt(ambulances, flash ? BEACON_RED : BEACON_WHITE);
         POS.set(POSE.x, 0.5, POSE.z);
         SCALE.setScalar(edgeFade * pulse);
         M.compose(POS, Q, SCALE);
@@ -348,7 +455,7 @@ export class CityScene implements Scene {
       city.blob.setMatrixAt(cars, M);
 
       const stopped = state.stoppedFor.get(id) ?? 0;
-      city.body.setColorAt(cars, stopped > STUCK_SECONDS ? STUCK : TAXI);
+      city.body.setColorAt(cars, stopped > STUCK_SECONDS ? STUCK : CAR);
       cars++;
     }
 
@@ -416,7 +523,6 @@ export class CityScene implements Scene {
         if (!a || !b || edge.status === 'CLOSED') continue;
         const cars = edge.vehicleIds.length;
         if (cars / edge.capacity >= 0.6) send(b.x - CENTRE, b.y - CENTRE, a.x - CENTRE, a.y - CENTRE, FULL);
-        else if (cars >= 3) send(a.x - CENTRE, a.y - CENTRE, b.x - CENTRE, b.y - CENTRE, COMING);
       }
 
       for (const nodeId of g.intersectionIds) {
@@ -447,13 +553,16 @@ export class CityScene implements Scene {
       for (const edgeId of g.corridorToEdgeIds[corridorId]) {
         for (const id of g.edges[edgeId].vehicleIds) if (state.engine.vehicles[id].speed < 0.5) stopped++;
       }
-      const c = stopped >= JAM_CARS ? this.corridor(state, corridorId) : null;
+      const level = this.stress?.[city.side].get(corridorId);
+      const show = this.stress ? level !== undefined && level > 0.12 : stopped >= JAM_CARS;
+      const c = show ? this.corridor(state, corridorId) : null;
       if (!c || c.closed) continue;
       Q.setFromAxisAngle(UP, c.angle);
       POS.set((c.ax + c.bx) / 2, 0.35, (c.az + c.bz) / 2);
       M.compose(POS, Q, SCALE);
       city.jams.setMatrixAt(jams, M);
-      city.jams.setColorAt(jams++, stopped >= HEAVY_JAM_CARS ? FULL : JAM);
+      if (this.stress) city.jams.setColorAt(jams++, SHADE.copy(JAM).lerp(FULL, Math.min(1, level!)));
+      else city.jams.setColorAt(jams++, stopped >= HEAVY_JAM_CARS ? FULL : JAM);
     }
     city.jams.count = jams;
     city.jams.instanceMatrix.needsUpdate = true;
@@ -490,6 +599,77 @@ export class CityScene implements Scene {
     }
   }
 
+  setupCameras(width: number, height: number): void {
+    this.width = Math.max(1, width);
+    this.height = Math.max(1, height);
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(this.width, this.height, false);
+    // the low cameras see a strip of sky
+    this.renderer.setClearColor(HAZE);
+    this.junctionCamera.aspect = this.width / this.height;
+    this.junctionCamera.updateProjectionMatrix();
+  }
+
+  beginCameraFrame(): void {
+    if (!this.twin) return;
+    if (this.twin.generation !== this.generation) this.snapshot();
+    const now = performance.now();
+    for (const city of this.cities) {
+      const state = this.state(city.side);
+      this.updateCars(city, state, this.twin.alpha, now);
+      this.updateSignals(city, state);
+      this.updateRoads(city, state);
+      // map overlays are not something a real camera would see
+      city.dots.count = city.alerts.count = city.jams.count = city.ring.count = 0;
+      city.hover.visible = false;
+    }
+  }
+
+  shoot(shot: CameraShot, target: CanvasRenderingContext2D, options?: { withoutCars?: boolean }): CameraFrame {
+    const detections: Detection[] = [];
+    let stopped = 0;
+    const city = this.cities.find((c) => c.side === shot.side)!;
+    const engine = this.twin ? this.state(shot.side).engine : null;
+    const g = engine?.graph;
+    const node = g?.intersections[shot.nodeId];
+    const direction = APPROACH_DIRECTION[shot.from];
+    const edgeId = node?.incomingEdgeIds.find((id) => g!.edges[id].direction === direction);
+    if (!this.twin || !engine || !node || !edgeId) {
+      target.clearRect(0, 0, target.canvas.width, target.canvas.height);
+      return { detections, seen: 0, stopped };
+    }
+
+    const x = node.x - CENTRE;
+    const z = node.y - CENTRE;
+    const heading = HEADING[direction];
+    aimApproach(this.junctionCamera, x, z, heading);
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, this.width, this.height);
+    // the picture of the empty road: hide everything that moves with traffic, for this shot only
+    const moving = options?.withoutCars ? [city.blob, city.body, city.detail, city.ambulance, city.beacon] : [];
+    for (const mesh of moving) mesh.visible = false;
+    this.renderer.render(city.scene, this.junctionCamera);
+    for (const mesh of moving) mesh.visible = true;
+    // copy in the same task, before the drawing buffer is cleared
+    target.drawImage(this.renderer.domElement, 0, 0, target.canvas.width, target.canvas.height);
+    if (options?.withoutCars) return { detections, seen: 0, stopped };
+
+    // everything drawn on this stretch, even a car the engine has already moved on to its next road
+    for (const id of city.cur.keys()) {
+      const fade = this.drawnPose(city, engine, id, this.twin.alpha);
+      // a car shrunk to under half size at the edge of the city is not one the camera can be asked to see
+      if (fade < 0.5 || !inRange(POSE, x, z, heading)) continue;
+      const v = engine.vehicles[id];
+      const kind = v.type === 'EMERGENCY' ? 'ambulance' : 'car';
+      const box = projectCar(this.junctionCamera, POSE, fade, kind);
+      if (!box) continue;
+      const halted = v.speed < 0.5;
+      if (halted) stopped++;
+      detections.push({ vehicleId: id, kind, stopped: halted, ...box });
+    }
+    return { detections, seen: detections.length, stopped };
+  }
+
   resize(width: number, height: number): void {
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
@@ -506,8 +686,9 @@ export class CityScene implements Scene {
     const top = this.insets.top;
     const h = Math.max(1, this.height - this.insets.top - this.insets.bottom);
     if (this.width >= this.height) {
-      const w = this.width / 2;
-      this.rects = { timer: { x: 0, y: top, w, h }, smart: { x: w, y: top, w, h } };
+      const half = this.width / 2;
+      const w = Math.max(1, half - this.panel);
+      this.rects = { timer: { x: 0, y: top, w, h }, smart: { x: half, y: top, w, h } };
     } else {
       this.rects = {
         timer: { x: 0, y: top, w: this.width, h: h / 2 },
@@ -613,6 +794,7 @@ export class CityScene implements Scene {
       this.updateRoads(city, state);
       this.updateJams(city, state);
       this.updateTalk(city, state, now);
+      if (this.flood) city.flood.update(this.flood.state, now / 1000, this.reducedMotion);
       const r = this.rects[city.side];
       // the ground also runs up behind the signs, without moving the city
       const above = r.y === this.insets.top ? this.insets.top : 0;
@@ -692,5 +874,6 @@ export class CityScene implements Scene {
     for (const d of this.disposables) d.dispose();
     this.disposables = [];
     this.renderer.dispose();
+    this.renderer.forceContextLoss();
   }
 }
