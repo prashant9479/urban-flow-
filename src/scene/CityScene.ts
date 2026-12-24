@@ -18,6 +18,10 @@ const MAX_CARS = 320;
 const MAX_AMBULANCES = 16;
 const MAX_CORRIDORS = 32;
 const SIGNALS = 64;
+const MAX_DOTS = 600;
+const COMING = new THREE.Color('#38d6ff');
+const FULL = new THREE.Color('#ff3b30');
+const AMBULANCE = new THREE.Color('#ffffff');
 const FOV = 20;
 // straight down, like an aerial photo
 const TILT = Math.PI / 2;
@@ -40,6 +44,8 @@ const UP = new THREE.Vector3(0, 1, 0);
 const POSE: Pose = { x: 0, z: 0, a: 0 };
 
 interface City {
+  /** last drawn ambulance position, for the chase camera */
+  amb?: { x: number; z: number };
   side: Side;
   scene: THREE.Scene;
   sun: THREE.DirectionalLight;
@@ -51,6 +57,8 @@ interface City {
   ring: THREE.InstancedMesh;
   signals: THREE.InstancedMesh;
   barriers: THREE.InstancedMesh;
+  dots: THREE.InstancedMesh;
+  alerts: THREE.InstancedMesh;
   closedTint: THREE.InstancedMesh;
   hover: THREE.Mesh;
   prev: Map<string, number>;
@@ -98,6 +106,20 @@ export class CityScene implements Scene {
   private flight: { from: View; to: View; t: number } | null = null;
   private focused: string | null = null;
   private hovered: string | null = null;
+  private following = false;
+
+  private talking = false;
+
+  /** Draw what the smart lights tell each other */
+  setTalking(on: boolean): void {
+    this.talking = on;
+  }
+
+  /** Each camera chases its own city's ambulance */
+  setFollow(on: boolean): void {
+    this.following = on;
+    for (const city of this.cities) city.amb = undefined;
+  }
 
   private lastFrame = 0;
   private slowSum = 0;
@@ -121,6 +143,8 @@ export class CityScene implements Scene {
     const beaconGeo = this.own(new THREE.BoxGeometry(1.6, 1.4, 5));
     const ringGeo = this.own(new THREE.RingGeometry(11, 15, 32).rotateX(-Math.PI / 2));
     const tintGeo = this.own(new THREE.PlaneGeometry(160 - ROAD_W, ROAD_W).rotateX(-Math.PI / 2));
+
+    const dotGeo = this.own(new THREE.CircleGeometry(4.6, 12).rotateX(-Math.PI / 2));
 
     const lit = this.own(new THREE.MeshLambertMaterial({ vertexColors: true }));
     const flat = this.own(new THREE.MeshBasicMaterial({ color: '#ffffff' }));
@@ -183,6 +207,8 @@ export class CityScene implements Scene {
         ambulance: instanced(ambulanceGeo, lit, MAX_AMBULANCES),
         beacon: instanced(beaconGeo, flat, MAX_AMBULANCES, true),
         signals: instanced(signalGeo, flat, SIGNALS, true),
+        dots: instanced(dotGeo, flat, MAX_DOTS, true),
+        alerts: instanced(ringGeo, this.own(new THREE.MeshBasicMaterial({ color: '#38d6ff', transparent: true, opacity: 0.85, depthWrite: false })), 16),
         closedTint: instanced(tintGeo, tintMat, MAX_CORRIDORS),
         barriers: instanced(barrierGeo, lit, MAX_CORRIDORS * 2),
         hover,
@@ -292,6 +318,7 @@ export class CityScene implements Scene {
 
       if (v.type === 'EMERGENCY') {
         if (ambulances >= MAX_AMBULANCES) continue;
+        city.amb = { x: POSE.x, z: POSE.z };
         SCALE.setScalar(edgeFade * 1.2);
         M.compose(POS, Q, SCALE);
         city.ambulance.setMatrixAt(ambulances, M);
@@ -349,6 +376,60 @@ export class CityScene implements Scene {
       angle: -Math.atan2(b.y - a.y, b.x - a.x),
       closed: edge.status === 'CLOSED',
     };
+  }
+
+  /**
+   * The messages the smart controller really uses: cars on their way to the next light,
+   * a full road holding back the light behind it, and the ambulance warning sent ahead.
+   * Timer lights share nothing, so their city draws none.
+   */
+  private updateTalk(city: City, state: CityState, now: number): void {
+    let dots = 0;
+    let alerts = 0;
+    if (this.talking && city.side === 'smart') {
+      const g = state.engine.graph;
+      const clock = this.reducedMotion ? 0 : now / 1400;
+      const send = (ax: number, az: number, bx: number, bz: number, colour: THREE.Color) => {
+        const len = Math.hypot(bx - ax, bz - az) || 1;
+        const sideX = (-(bz - az) / len) * 4;
+        const sideZ = ((bx - ax) / len) * 4;
+        for (let k = 0; k < 3 && dots < MAX_DOTS; k++) {
+          const t = (clock + k * 0.14) % 1;
+          SCALE.setScalar(1 - k * 0.22);
+          Q.identity();
+          POS.set(ax + (bx - ax) * t + sideX, 14, az + (bz - az) * t + sideZ);
+          M.compose(POS, Q, SCALE);
+          city.dots.setMatrixAt(dots, M);
+          city.dots.setColorAt(dots++, colour);
+        }
+      };
+
+      for (const edgeId of g.edgeIds) {
+        const edge = g.edges[edgeId];
+        const a = g.intersections[edge.fromNodeId];
+        const b = g.intersections[edge.toNodeId];
+        if (!a || !b || edge.status === 'CLOSED') continue;
+        const cars = edge.vehicleIds.length;
+        if (cars / edge.capacity >= 0.6) send(b.x - CENTRE, b.y - CENTRE, a.x - CENTRE, a.y - CENTRE, FULL);
+        else if (cars >= 3) send(a.x - CENTRE, a.y - CENTRE, b.x - CENTRE, b.y - CENTRE, COMING);
+      }
+
+      for (const nodeId of g.intersectionIds) {
+        const node = g.intersections[nodeId];
+        if (!node.preemptedByEvId || !city.amb || alerts >= 16) continue;
+        send(city.amb.x, city.amb.z, node.x - CENTRE, node.y - CENTRE, AMBULANCE);
+        SCALE.setScalar(this.reducedMotion ? 2 : 2 + 0.35 * Math.sin(now / 160));
+        Q.identity();
+        POS.set(node.x - CENTRE, 13, node.y - CENTRE);
+        M.compose(POS, Q, SCALE);
+        city.alerts.setMatrixAt(alerts++, M);
+      }
+    }
+    city.dots.count = dots;
+    city.alerts.count = alerts;
+    city.dots.instanceMatrix.needsUpdate = true;
+    city.alerts.instanceMatrix.needsUpdate = true;
+    if (city.dots.instanceColor) city.dots.instanceColor.needsUpdate = true;
   }
 
   private updateRoads(city: City, state: CityState): void {
@@ -502,6 +583,7 @@ export class CityScene implements Scene {
       this.updateCars(city, state, this.twin.alpha, now);
       this.updateSignals(city, state);
       this.updateRoads(city, state);
+      this.updateTalk(city, state, now);
       const r = this.rects[city.side];
       // the ground also runs up behind the signs, without moving the city
       const above = r.y === this.insets.top ? this.insets.top : 0;
@@ -510,6 +592,7 @@ export class CityScene implements Scene {
       this.renderer.setViewport(r.x, y, r.w, r.h + above);
       this.renderer.setScissor(r.x + 2, y, r.w - 4, r.h + above);
       this.aimAt(r);
+      if (this.following && city.amb) this.aim(r.w / r.h, this.fit.dist * 0.26, city.amb.x, city.amb.z);
       if (above) this.camera.setViewOffset(r.w, r.h, 0, -above, r.w, r.h + above);
       this.renderer.render(city.scene, this.camera);
       this.camera.clearViewOffset();

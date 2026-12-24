@@ -18,12 +18,13 @@ export interface RealWorldImpact {
 
 export function computeRealWorldImpact(
   liveThroughputPerMin: number,
-  liveAvgQueuePerApproach: number,
+  liveCurrentQueuePerApproach: number,
   benchmark: BenchmarkResult
 ): RealWorldImpact {
   const livePeoplePerMin = liveThroughputPerMin * RIDERS_PER_CAR;
+  // Uses instantaneous current queue per approach (vehicles currently stopped right now)
   const liveIdleFuelLPerHr =
-    liveAvgQueuePerApproach * APPROACH_COUNT * IDLE_FUEL_L_PER_HR;
+    liveCurrentQueuePerApproach * APPROACH_COUNT * IDLE_FUEL_L_PER_HR;
   const liveCo2KgPerHr = liveIdleFuelLPerHr * CO2_KG_PER_LITER;
 
   const dur = benchmark.fixed.durationSeconds;

@@ -241,11 +241,23 @@ export const BenchmarkView: React.FC<BenchmarkViewProps> = ({
       good: (deltas.evTravelTimePct ?? 0) < 0,
     },
     {
-      metric: 'Longest Wait for Any Car',
+      metric: 'Longest Wait at Any Signal',
       fixed: `${fixed.maxObservedWaitTime.toFixed(1)} s`,
       adaptive: `${adaptive.maxObservedWaitTime.toFixed(1)} s`,
       delta: `${fixed.maxObservedWaitTime > 0 ? (((adaptive.maxObservedWaitTime - fixed.maxObservedWaitTime) / fixed.maxObservedWaitTime) * 100).toFixed(1) : '0.0'}%`,
       good: adaptive.maxObservedWaitTime <= fixed.maxObservedWaitTime,
+    },
+    {
+      metric: 'Gridlock Entry Rejections',
+      fixed: `${fixed.droppedSpawns}`,
+      adaptive: `${adaptive.droppedSpawns}`,
+      delta:
+        fixed.droppedSpawns > 0
+          ? `${(((adaptive.droppedSpawns - fixed.droppedSpawns) / fixed.droppedSpawns) * 100).toFixed(1)}%`
+          : adaptive.droppedSpawns === 0
+            ? '0'
+            : `+${adaptive.droppedSpawns}`,
+      good: adaptive.droppedSpawns <= fixed.droppedSpawns,
     },
   ];
 
@@ -255,16 +267,16 @@ export const BenchmarkView: React.FC<BenchmarkViewProps> = ({
       <div className="bg-[#FFFFFF] border border-[#E4DDD0] rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
           <span className="text-[11px] uppercase tracking-wider text-[#2D5A4C] font-semibold">
-            Fair Side-by-Side 3-Minute Test
+            3-Seed Average • {fixed.warmupSeconds}s Warmup + {fixed.durationSeconds}s Test (Seeds {result.seeds.join(', ')})
           </span>
           <h2 className="font-serif text-3xl text-[#1C1B18] mt-0.5">
             {scenario.name}
           </h2>
           <p className="text-xs text-[#615D54] mt-1 max-w-2xl">
-            Sends the exact same cars through both{' '}
+            Warms up traffic for 30s, then sends identical demand across 3 independent random seeds through{' '}
             <strong className="text-[#1C1B18]">Standard 30s Timers</strong> and{' '}
             <strong className="text-[#1C1B18]">UrbanFlow Smart Signals</strong>{' '}
-            for 3 minutes so you can compare results fairly.
+            for 3 minutes. Click <strong>Run New 3-Seed Trial</strong> to test a fresh seed batch.
           </p>
         </div>
 
@@ -307,7 +319,7 @@ export const BenchmarkView: React.FC<BenchmarkViewProps> = ({
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#C84B31] text-[#FFFFFF] text-xs font-semibold hover:bg-[#B23F27] transition-colors cursor-pointer"
           >
             <PlayCircle className="w-4 h-4" />
-            <span>Re-run 3-Min Test</span>
+            <span>Run New 3-Seed Trial</span>
           </button>
 
           <button

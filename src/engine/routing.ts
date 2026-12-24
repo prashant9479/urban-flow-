@@ -20,6 +20,16 @@ export function computeEdgeCost(edge: RoadEdge, mode: ControlMode): number {
   return freeFlowTime * (1 + BPR_ALPHA * Math.pow(ratio, BPR_BETA));
 }
 
+export function getReverseEdgeId(
+  graph: NetworkGraph,
+  edge: RoadEdge
+): string | undefined {
+  if (edge.isPerimeter) return undefined;
+  const pair = graph.corridorToEdgeIds[edge.corridorId];
+  if (!pair) return undefined;
+  return pair.find((id) => id !== edge.id);
+}
+
 /**
  * Time-Weighted A* shortest path over the directed road graph.
  * Returns array of edgeIds from `startNodeId` to `goalNodeId`, or null if unreachable.
@@ -29,7 +39,7 @@ export function findShortestPath(
   startNodeId: string,
   goalNodeId: string,
   mode: ControlMode,
-  forbiddenEdgeId?: string
+  forbiddenFirstEdgeId?: string
 ): string[] | null {
   if (startNodeId === goalNodeId) return [];
 
@@ -86,7 +96,13 @@ export function findShortestPath(
         : [];
 
     for (const edgeId of outgoingIds) {
-      if (edgeId === forbiddenEdgeId) continue;
+      if (
+        current === startNodeId &&
+        forbiddenFirstEdgeId &&
+        edgeId === forbiddenFirstEdgeId
+      ) {
+        continue;
+      }
       const edge = graph.edges[edgeId];
       if (!edge || edge.status === 'CLOSED') continue;
       // Avoid routing through unrelated perimeter exit nodes as intermediate hops

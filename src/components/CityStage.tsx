@@ -20,10 +20,15 @@ interface CityStageProps {
   blockMode: boolean;
   /** Road highlighted from the keyboard list */
   previewRoad: string | null;
+  /** Goes up by one each time an ambulance is sent */
+  race: number;
+  /** Show the messages between lights */
+  talking: boolean;
+  onRaceEnd: () => void;
   onRoadClick: (corridorId: string) => void;
 }
 
-export function CityStage({ twin, blockMode, previewRoad, onRoadClick }: CityStageProps) {
+export function CityStage({ twin, blockMode, previewRoad, race, talking, onRaceEnd, onRoadClick }: CityStageProps) {
   const [supported] = useState(() => CityScene.isSupported());
   const [stats, setStats] = useState(() => readStats(twin));
   const [callouts, setCallouts] = useState(NO_CALLOUTS);
@@ -34,8 +39,12 @@ export function CityStage({ twin, blockMode, previewRoad, onRoadClick }: CitySta
   const signsRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<CityScene | null>(null);
   const bubbleRefs = useRef<Record<Side, HTMLDivElement | null>>({ timer: null, smart: null });
-  const live = useRef({ blockMode, onRoadClick });
-  live.current = { blockMode, onRoadClick };
+  const live = useRef({ blockMode, onRoadClick, talking });
+  live.current = { blockMode, onRoadClick, talking };
+
+  useEffect(() => {
+    sceneRef.current?.setTalking(talking || race > 0);
+  }, [talking, race]);
 
   useEffect(() => {
     sceneRef.current?.setHoveredRoad(previewRoad);
@@ -48,6 +57,51 @@ export function CityStage({ twin, blockMode, previewRoad, onRoadClick }: CitySta
     window.addEventListener('keydown', back);
     return () => window.removeEventListener('keydown', back);
   }, [focus]);
+
+  const [clock, setClock] = useState<Record<Side, { seconds: number; done: boolean }> | null>(null);
+
+  useEffect(() => {
+    if (!race) return;
+    setFocus(null);
+    sceneRef.current?.focusJunction(null);
+    sceneRef.current?.setFollow(true);
+    const generation = twin.generation;
+    // the Ambulance situation sends its own at 45 s
+    const now = twin.smart.engine.simTime;
+    const start = twin.scenarioId === 'SC-03' && now < 45 ? 45 : now;
+    const seen: Partial<Record<Side, string>> = {};
+    const time = { timer: { seconds: 0, done: false }, smart: { seconds: 0, done: false } };
+    let linger: number | undefined;
+    const stop = () => {
+      window.clearInterval(poll);
+      window.clearTimeout(linger);
+      sceneRef.current?.setFollow(false);
+      setClock(null);
+    };
+    const finish = () => {
+      stop();
+      onRaceEnd();
+    };
+    const poll = window.setInterval(() => {
+      if (twin.generation !== generation) return finish();
+      for (const side of SIDES) {
+        const engine = twin[side].engine;
+        if (time[side].done) continue;
+        time[side].seconds = Math.max(0, engine.simTime - start);
+        const id = seen[side];
+        if (!id) seen[side] = engine.vehicleOrder.find((v) => engine.vehicles[v]?.type === 'EMERGENCY');
+        else if (!engine.vehicles[id]) time[side].done = true;
+      }
+      setClock({ timer: { ...time.timer }, smart: { ...time.smart } });
+      if (time.timer.done && time.smart.done && !linger) linger = window.setTimeout(finish, 6000);
+    }, 100);
+    const escape = (e: KeyboardEvent) => e.key === 'Escape' && finish();
+    window.addEventListener('keydown', escape);
+    return () => {
+      window.removeEventListener('keydown', escape);
+      stop();
+    };
+  }, [race, twin, onRaceEnd]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -65,6 +119,7 @@ export function CityStage({ twin, blockMode, previewRoad, onRoadClick }: CitySta
     });
     sceneRef.current = scene;
     scene.setTwin(twin);
+    scene.setTalking(live.current.talking);
 
     const measure = () => {
       const width = host.clientWidth;
@@ -174,6 +229,37 @@ export function CityStage({ twin, blockMode, previewRoad, onRoadClick }: CitySta
       {stacked && (
         <div className="pointer-events-none absolute inset-x-0 z-10 flex justify-center px-3" style={{ top: lowerSignTop }}>
           <SignPlate side="smart" {...stats.smart} />
+        </div>
+      )}
+      {clock && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 grid grid-cols-2 justify-items-center gap-3 px-3" role="status">
+          {SIDES.map((side) => (
+            <div key={side} className={`plate ${side === 'smart' ? 'plate-blue' : ''} px-6 py-2.5 text-center`}>
+              <p className="text-base font-extrabold">
+                {clock[side].done ? 'Ambulance arrived' : 'Ambulance on the way'}
+              </p>
+              <p className="text-5xl font-extrabold tabular-nums">{Math.floor(clock[side].seconds)} s</p>
+            </div>
+          ))}
+        </div>
+      )}
+      {talking && !clock && !focus && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 grid grid-cols-2 justify-items-center gap-3 px-3">
+          <p className="plate px-5 py-3 text-base font-extrabold">Timer lights tell each other nothing.</p>
+          <ul className="plate plate-blue flex flex-wrap justify-center gap-x-4 gap-y-1 px-5 py-3 text-sm font-extrabold">
+            <li className="flex items-center gap-1.5">
+              <span aria-hidden="true" className="size-3 rounded-full bg-[#38d6ff]" />
+              Cars coming your way
+            </li>
+            <li className="flex items-center gap-1.5">
+              <span aria-hidden="true" className="size-3 rounded-full bg-stuck" />
+              I'm full, hold back
+            </li>
+            <li className="flex items-center gap-1.5">
+              <span aria-hidden="true" className="size-3 rounded-full bg-white" />
+              Ambulance coming
+            </li>
+          </ul>
         </div>
       )}
       {focus && (

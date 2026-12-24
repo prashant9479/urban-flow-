@@ -4,7 +4,11 @@ import {
   type NetworkGraph,
 } from './network';
 import { mulberry32 } from './prng';
-import { computeEdgeCost, findShortestPath } from './routing';
+import {
+  computeEdgeCost,
+  findShortestPath,
+  getReverseEdgeId,
+} from './routing';
 import { SCENARIOS } from './scenarios';
 import type {
   ControlMode,
@@ -41,13 +45,14 @@ const SWITCH_HYSTERESIS = 1.2;
 const EV_SPEED_LIMIT_MPS = 18.5;
 const EV_PREEMPT_HOPS = 2;
 const EV_PREEMPT_ETA_SEC = 18;
-const MAX_ACTIVE_VEHICLES = 250;
+const MAX_ACTIVE_VEHICLES = 420;
 
 export interface EngineOptions {
   mode: ControlMode;
   scenarioId: ScenarioId;
   seed?: number;
   demandMultiplier?: number;
+  warmupSeconds?: number;
 }
 
 export class UrbanFlowEngine {
@@ -70,19 +75,26 @@ export class UrbanFlowEngine {
   private pendingEvDispatches: Array<{ entryEdgeId: string; destNodeId: string }> = [];
 
   // Metrics accumulators
+  private metricsStartSimTime = 0;
+  private inWarmup = false;
   private completedCount = 0;
   private totalCompletedJourneyTime = 0;
+  private droppedSpawns = 0;
   private cumulativeQueueSamples = 0;
   private queueSampleCount = 0;
+  private currentQueuePerApproach = 0;
   private peakQueuePerApproach = 0;
   private maxObservedWaitTime = 0;
   private totalReroutes = 0;
   private lastEvTravelTime: number | null = null;
-  private preemptedPairs = new Set<string>();
+  private evCompletedCount = 0;
+  private totalEvTravelTime = 0;
+  private totalEvIntersectionsPreempted = 0;
+  private evPreemptedNodes = new Map<string, Set<string>>();
   private timeline: TimelinePoint[] = [];
   private recentEvents: EventLogEntry[] = [];
   private lastTimelineSampleSec = -1;
-  private reroutedBeforeNode = new Set<string>(); // `${vehId}:${edgeId}`
+  private reroutedBeforeNode = new Map<string, Set<string>>(); // vehId -> Set<edgeId>
 
   constructor(options: EngineOptions) {
     this.mode = options.mode;
@@ -90,6 +102,7 @@ export class UrbanFlowEngine {
     const scenario = SCENARIOS[options.scenarioId];
     this.seed = options.seed ?? scenario.seed;
     this.demandMultiplier = options.demandMultiplier ?? 1.0;
+    this.inWarmup = (options.warmupSeconds ?? 0) > 0;
     this.rng = mulberry32(this.seed);
     this.graph = createGridNetwork();
     this.logEvent(
@@ -150,6 +163,36 @@ export class UrbanFlowEngine {
     const ticks = Math.round(seconds / DT);
     for (let i = 0; i < ticks; i++) {
       this.step();
+    }
+  }
+
+  /**
+   * Resets KPI accumulators after a warmup period while keeping active
+   * vehicles, signals, and network state intact.
+   */
+  public resetMetricsWindow(): void {
+    this.inWarmup = false;
+    this.metricsStartSimTime = this.simTime;
+    this.completedCount = 0;
+    this.totalCompletedJourneyTime = 0;
+    this.droppedSpawns = 0;
+    this.cumulativeQueueSamples = 0;
+    this.queueSampleCount = 0;
+    this.peakQueuePerApproach = 0;
+    this.maxObservedWaitTime = 0;
+    this.totalReroutes = 0;
+    this.lastEvTravelTime = null;
+    this.evCompletedCount = 0;
+    this.totalEvTravelTime = 0;
+    this.totalEvIntersectionsPreempted = 0;
+    this.evPreemptedNodes.clear();
+    this.timeline = [];
+    this.lastTimelineSampleSec = -1;
+    for (const vId of this.vehicleOrder) {
+      const v = this.vehicles[vId];
+      if (v) {
+        v.currentIntersectionWait = 0;
+      }
     }
   }
 
@@ -251,12 +294,14 @@ export class UrbanFlowEngine {
   }
 
   private processScriptedScenarioEvents(): void {
+    if (this.inWarmup) return;
     const scenario = SCENARIOS[this.scenarioId];
+    const windowElapsed = this.simTime - this.metricsStartSimTime;
 
     if (
       scenario.scriptedClosureAt !== undefined &&
       !this.scriptedClosureDone &&
-      this.simTime >= scenario.scriptedClosureAt - 1e-6
+      windowElapsed >= scenario.scriptedClosureAt - 1e-6
     ) {
       this.scriptedClosureDone = true;
       if (scenario.scriptedClosureCorridorId) {
@@ -267,7 +312,7 @@ export class UrbanFlowEngine {
     if (
       scenario.scriptedEvAt !== undefined &&
       !this.scriptedEvDone &&
-      this.simTime >= scenario.scriptedEvAt - 1e-6
+      windowElapsed >= scenario.scriptedEvAt - 1e-6
     ) {
       this.scriptedEvDone = true;
       this.dispatchEmergencyVehicle(
@@ -297,15 +342,26 @@ export class UrbanFlowEngine {
         const u2 = this.rng();
         const u3 = this.rng();
 
-        if (this.vehicleOrder.length >= MAX_ACTIVE_VEHICLES) continue;
         if (u1 >= perLaneProb) continue;
+        if (this.vehicleOrder.length >= MAX_ACTIVE_VEHICLES) {
+          this.droppedSpawns++;
+          continue;
+        }
 
         const destSide = this.pickDestinationSide(side, u2);
         const destChoices = this.graph.exitNodesBySide[destSide];
         const destNodeId =
           destChoices[Math.floor(u3 * destChoices.length) % destChoices.length];
 
-        this.spawnSpecificVehicle('CIVILIAN', entryEdgeId, destNodeId, false);
+        const spawned = this.spawnSpecificVehicle(
+          'CIVILIAN',
+          entryEdgeId,
+          destNodeId,
+          false
+        );
+        if (!spawned) {
+          this.droppedSpawns++;
+        }
       }
     }
   }
@@ -382,6 +438,7 @@ export class UrbanFlowEngine {
       speed: type === 'EMERGENCY' ? EV_SPEED_LIMIT_MPS * 0.75 : entryEdge.speedLimit * 0.7,
       spawnTime: this.simTime,
       totalWaitTime: 0,
+      currentIntersectionWait: 0,
       rerouteCount: 0,
     };
 
@@ -395,12 +452,23 @@ export class UrbanFlowEngine {
     const currentEdge = this.graph.edges[vehicle.routeEdgeIds[vehicle.currentEdgeIndex]];
     if (!currentEdge) return false;
 
-    const newTail = findShortestPath(
+    const reverseEdgeId = getReverseEdgeId(this.graph, currentEdge);
+    let newTail = findShortestPath(
       this.graph,
       currentEdge.toNodeId,
       vehicle.destNodeId,
-      this.mode
+      this.mode,
+      reverseEdgeId
     );
+    // Fallback without U-turn restriction only if no forward path exists
+    if (!newTail && reverseEdgeId) {
+      newTail = findShortestPath(
+        this.graph,
+        currentEdge.toNodeId,
+        vehicle.destNodeId,
+        this.mode
+      );
+    }
     if (!newTail) return false;
 
     vehicle.routeEdgeIds = [
@@ -446,7 +514,8 @@ export class UrbanFlowEngine {
       return;
     }
 
-    // 2. ADAPTIVE_COORDINATED: Reserve EV Preemption Corridors (2-hop lookahead or <= 18s ETA)
+    // 2. ADAPTIVE_COORDINATED: Reserve EV Preemption Corridors (lowest ETA wins contested nodes)
+    const bestEtaByNode: Record<string, number> = {};
     for (const vId of this.vehicleOrder) {
       const v = this.vehicles[vId];
       if (!v || v.type !== 'EMERGENCY') continue;
@@ -475,13 +544,19 @@ export class UrbanFlowEngine {
         const desiredAxis: 'NS' | 'EW' =
           edge.direction === 'N' || edge.direction === 'S' ? 'NS' : 'EW';
 
-        if (!targetNode.preemptedByEvId) {
+        if (etaSec < (bestEtaByNode[targetNode.id] ?? Number.POSITIVE_INFINITY)) {
+          bestEtaByNode[targetNode.id] = etaSec;
           targetNode.preemptedByEvId = v.id;
           targetNode.preemptDesiredAxis = desiredAxis;
 
-          const pairKey = `${v.id}:${targetNode.id}`;
-          if (!this.preemptedPairs.has(pairKey)) {
-            this.preemptedPairs.add(pairKey);
+          let seenSet = this.evPreemptedNodes.get(v.id);
+          if (!seenSet) {
+            seenSet = new Set<string>();
+            this.evPreemptedNodes.set(v.id, seenSet);
+          }
+          if (!seenSet.has(targetNode.id)) {
+            seenSet.add(targetNode.id);
+            this.totalEvIntersectionsPreempted++;
             this.logEvent('EV', `Green wave cleared ${targetNode.id} for ambulance`);
           }
         }
@@ -517,12 +592,9 @@ export class UrbanFlowEngine {
           }
           continue;
         }
-        // If already in desired axis's yellow when preemption hit, finish 2s yellow safely
-        if (node.phaseElapsed >= EV_YELLOW_SEC - 1e-6) {
-          node.currentPhase =
-            node.currentPhase === 'NS_YELLOW' ? 'EW_GREEN' : 'NS_GREEN';
-          node.phaseElapsed = 0;
-        }
+        // Already in the desired axis's yellow: opposing traffic is red, restore desiredGreen immediately
+        node.currentPhase = desiredGreen;
+        node.phaseElapsed = 0;
         continue;
       }
 
@@ -600,8 +672,8 @@ export class UrbanFlowEngine {
         if (v.speed < 0.5) {
           queuedCount++;
         }
-        if (v.totalWaitTime > maxWait) {
-          maxWait = v.totalWaitTime;
+        if (v.currentIntersectionWait > maxWait) {
+          maxWait = v.currentIntersectionWait;
         }
         const nextEdgeId = v.routeEdgeIds[v.currentEdgeIndex + 1];
         if (nextEdgeId) {
@@ -685,9 +757,13 @@ export class UrbanFlowEngine {
           edge.length - v.positionOnEdge < 28 &&
           v.currentEdgeIndex + 1 < v.routeEdgeIds.length
         ) {
-          const rerouteKey = `${v.id}:${edge.id}`;
-          if (!this.reroutedBeforeNode.has(rerouteKey)) {
-            this.reroutedBeforeNode.add(rerouteKey);
+          let vehRerouted = this.reroutedBeforeNode.get(v.id);
+          if (!vehRerouted) {
+            vehRerouted = new Set<string>();
+            this.reroutedBeforeNode.set(v.id, vehRerouted);
+          }
+          if (!vehRerouted.has(edge.id)) {
+            vehRerouted.add(edge.id);
             const nextEdgeId = v.routeEdgeIds[v.currentEdgeIndex + 1];
             const nextEdge = this.graph.edges[nextEdgeId];
             if (
@@ -701,11 +777,13 @@ export class UrbanFlowEngine {
                   (acc, eid) => acc + computeEdgeCost(this.graph.edges[eid], this.mode),
                   0
                 );
+              const reverseEdgeId = getReverseEdgeId(this.graph, edge);
               const altPath = findShortestPath(
                 this.graph,
                 edge.toNodeId,
                 v.destNodeId,
-                this.mode
+                this.mode,
+                reverseEdgeId
               );
               if (altPath) {
                 const altCost = altPath.reduce(
@@ -722,6 +800,18 @@ export class UrbanFlowEngine {
                 }
               }
             }
+          }
+        }
+
+        // Physical road-closure discovery at stop line (prevents FIXED_BASELINE freeze bug!)
+        if (
+          toIntersection &&
+          edge.length - v.positionOnEdge <= 4.0 &&
+          v.currentEdgeIndex + 1 < v.routeEdgeIds.length
+        ) {
+          const nextEdge = this.graph.edges[v.routeEdgeIds[v.currentEdgeIndex + 1]];
+          if (nextEdge && nextEdge.status === 'CLOSED') {
+            this.rerouteVehicle(v);
           }
         }
 
@@ -822,8 +912,9 @@ export class UrbanFlowEngine {
 
         if (v.speed < 0.5) {
           v.totalWaitTime += DT;
-          if (v.totalWaitTime > this.maxObservedWaitTime) {
-            this.maxObservedWaitTime = v.totalWaitTime;
+          v.currentIntersectionWait += DT;
+          if (v.currentIntersectionWait > this.maxObservedWaitTime) {
+            this.maxObservedWaitTime = v.currentIntersectionWait;
           }
         }
       }
@@ -855,11 +946,15 @@ export class UrbanFlowEngine {
           this.totalCompletedJourneyTime += journeyTime;
           if (lead.type === 'EMERGENCY') {
             this.lastEvTravelTime = journeyTime;
+            this.evCompletedCount++;
+            this.totalEvTravelTime += journeyTime;
             this.logEvent(
               'EV',
               `Ambulance finished trip in ${journeyTime.toFixed(1)}s`
             );
           }
+          this.reroutedBeforeNode.delete(leadId);
+          this.evPreemptedNodes.delete(leadId);
           delete this.vehicles[leadId];
           const orderIdx = this.vehicleOrder.indexOf(leadId);
           if (orderIdx !== -1) this.vehicleOrder.splice(orderIdx, 1);
@@ -910,6 +1005,7 @@ export class UrbanFlowEngine {
           }
         }
         lead.currentEdgeIndex++;
+        lead.currentIntersectionWait = 0;
         lead.positionOnEdge = Math.max(0, entryPos);
         nextEdge.vehicleIds.push(leadId);
       }
@@ -942,25 +1038,27 @@ export class UrbanFlowEngine {
     }
 
     const avgQNow = approachCount > 0 ? totalQueued / approachCount : 0;
+    this.currentQueuePerApproach = Number(avgQNow.toFixed(2));
     this.cumulativeQueueSamples += avgQNow;
     this.queueSampleCount++;
     if (currentMaxApproachQueue > this.peakQueuePerApproach) {
       this.peakQueuePerApproach = currentMaxApproachQueue;
     }
 
-    const currentSec = Math.floor(this.simTime);
+    const windowSec = this.simTime - this.metricsStartSimTime;
+    const currentSec = Math.floor(windowSec);
     if (currentSec % 2 === 0 && currentSec !== this.lastTimelineSampleSec) {
       this.lastTimelineSampleSec = currentSec;
       const activeCount = this.vehicleOrder.length;
       const avgWaitNow =
         activeCount > 0
           ? this.vehicleOrder.reduce(
-              (acc, id) => acc + (this.vehicles[id]?.totalWaitTime ?? 0),
+              (acc, id) => acc + (this.vehicles[id]?.currentIntersectionWait ?? 0),
               0
             ) / activeCount
           : 0;
       const throughput =
-        this.simTime > 0 ? (this.completedCount / this.simTime) * 60 : 0;
+        windowSec > 0 ? (this.completedCount / windowSec) * 60 : 0;
 
       this.timeline.push({
         time: currentSec,
@@ -1001,6 +1099,7 @@ export class UrbanFlowEngine {
   }
 
   public getTelemetrySnapshot(): TelemetrySnapshot {
+    const windowElapsed = this.simTime - this.metricsStartSimTime;
     const avgJourney =
       this.completedCount > 0
         ? this.totalCompletedJourneyTime / this.completedCount
@@ -1010,7 +1109,11 @@ export class UrbanFlowEngine {
         ? this.cumulativeQueueSamples / this.queueSampleCount
         : 0;
     const throughput =
-      this.simTime > 0 ? (this.completedCount / this.simTime) * 60 : 0;
+      windowElapsed > 0 ? (this.completedCount / windowElapsed) * 60 : 0;
+    const avgEvTravel =
+      this.evCompletedCount > 0
+        ? this.totalEvTravelTime / this.evCompletedCount
+        : null;
 
     let activeEvCount = 0;
     for (const id of this.vehicleOrder) {
@@ -1025,8 +1128,10 @@ export class UrbanFlowEngine {
       demandMultiplier: this.demandMultiplier,
       activeVehicleCount: this.vehicleOrder.length,
       completedVehicleCount: this.completedCount,
+      droppedSpawns: this.droppedSpawns,
       avgJourneyTime: Number(avgJourney.toFixed(1)),
       avgQueuePerApproach: Number(avgQueue.toFixed(2)),
+      currentQueuePerApproach: this.currentQueuePerApproach,
       peakQueuePerApproach: this.peakQueuePerApproach,
       throughputPerMin: Number(throughput.toFixed(1)),
       activeEvCount,
@@ -1034,7 +1139,10 @@ export class UrbanFlowEngine {
         this.lastEvTravelTime !== null
           ? Number(this.lastEvTravelTime.toFixed(1))
           : null,
-      evIntersectionsPreempted: this.preemptedPairs.size,
+      avgEvTravelTime:
+        avgEvTravel !== null ? Number(avgEvTravel.toFixed(1)) : null,
+      evCompletedCount: this.evCompletedCount,
+      evIntersectionsPreempted: this.totalEvIntersectionsPreempted,
       closedCorridorCount: this.getClosedCorridorIds().length,
       totalReroutes: this.totalReroutes,
       maxObservedWaitTime: Number(this.maxObservedWaitTime.toFixed(1)),

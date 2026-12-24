@@ -31,6 +31,10 @@ export function App() {
   const [blockMode, setBlockMode] = useState(false);
   const [previewRoad, setPreviewRoad] = useState<string | null>(null);
   const [soundOn, setSoundOn] = useState(false);
+  const [talking, setTalking] = useState(true);
+  const [race, setRace] = useState(0);
+  const [racing, setRacing] = useState(false);
+  const endRace = useCallback(() => setRacing(false), []);
   const [message, setMessage] = useState<string | null>(null);
   const [, setRevision] = useState(0);
   const messageTimer = useRef<number | undefined>(undefined);
@@ -51,6 +55,11 @@ export function App() {
   const changeScenario = (id: ScenarioId) => {
     setScenarioId(id);
     twin.reset(id, demand);
+    // this situation brings its own ambulance, so chase that one
+    if (id === 'SC-03') {
+      setRacing(true);
+      setRace((n) => n + 1);
+    }
     refresh();
   };
   const changeDemand = (value: number) => {
@@ -66,6 +75,10 @@ export function App() {
     refresh();
   };
   const sendAmbulance = () => {
+    // one ambulance at a time, so the stopwatches mean something
+    if (racing) return say('The ambulance is still on its way');
+    setRacing(true);
+    setRace((n) => n + 1);
     soundEngine.unlock();
     soundEngine.playEmergencyDispatch();
     say(twin.sendAmbulance().message);
@@ -83,7 +96,7 @@ export function App() {
 
       {activeTab === 'city' && (
         <main className="flex min-h-0 flex-1 flex-col">
-          <CityStage twin={twin} blockMode={blockMode} previewRoad={previewRoad} onRoadClick={toggleRoad} />
+          <CityStage twin={twin} blockMode={blockMode} previewRoad={previewRoad} race={racing ? race : 0} talking={talking} onRaceEnd={endRace} onRoadClick={toggleRoad} />
           <Dock
             scenarioId={scenarioId}
             demand={demand}
@@ -114,6 +127,8 @@ export function App() {
             onToggleRoad={toggleRoad}
             onPreviewRoad={setPreviewRoad}
             onAmbulance={sendAmbulance}
+            talking={talking}
+            onToggleTalking={() => setTalking(!talking)}
           />
         </main>
       )}

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Ambulance, ArrowCounterClockwise, Barricade, Pause, Play } from '@phosphor-icons/react';
+import { Ambulance, ArrowCounterClockwise, Barricade, Broadcast, Pause, Play } from '@phosphor-icons/react';
 import type { ScenarioId } from '../engine/types';
 import { TRAFFIC_DEMAND, type Speed, type Traffic } from '../sim/contract';
 import { listRoads } from '../sim/names';
@@ -59,6 +59,8 @@ export interface DockProps {
   onToggleRoad: (corridorId: string) => void;
   onPreviewRoad: (corridorId: string | null) => void;
   onAmbulance: () => void;
+  talking: boolean;
+  onToggleTalking: () => void;
 }
 
 export function Dock(props: DockProps) {
@@ -86,6 +88,15 @@ export function Dock(props: DockProps) {
         <button type="button" onClick={props.onAmbulance} className={`${BUTTON} bg-sign text-white hover:bg-sign-deep`}>
           <Ambulance weight="fill" size={20} />
           Send ambulance
+        </button>
+        <button
+          type="button"
+          aria-pressed={props.talking}
+          onClick={props.onToggleTalking}
+          className={props.talking ? `${BUTTON} bg-ink text-white` : PLAIN}
+        >
+          <Broadcast weight="fill" size={20} />
+          Lights talking
         </button>
         <div className="flex items-center gap-2">
           <span className="text-sm text-ink-soft">Traffic</span>

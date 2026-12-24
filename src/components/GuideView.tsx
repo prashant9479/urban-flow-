@@ -133,7 +133,9 @@ export const GuideView: React.FC = () => {
                 speed limit.
               </li>
               <li>
-                All vehicles follow live detour updates when a road closes.
+                In UrbanFlow Smart mode, vehicles recalculate faster detours
+                immediately when a street closes; in Standard Timers mode,
+                vehicles only reroute upon reaching the blocked intersection.
               </li>
             </ul>
           </div>

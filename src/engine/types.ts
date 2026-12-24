@@ -47,7 +47,8 @@ export interface Vehicle {
   positionOnEdge: number; // 0 to edge.length
   speed: number; // m/s
   spawnTime: number; // sim seconds
-  totalWaitTime: number; // seconds spent with speed < 0.5 m/s
+  totalWaitTime: number; // seconds spent with speed < 0.5 m/s across trip
+  currentIntersectionWait: number; // seconds waiting at current approach (reset on transfer)
   rerouteCount: number;
 }
 
@@ -74,12 +75,16 @@ export interface TelemetrySnapshot {
   demandMultiplier: number;
   activeVehicleCount: number;
   completedVehicleCount: number;
+  droppedSpawns: number;
   avgJourneyTime: number; // seconds
-  avgQueuePerApproach: number; // vehicles
+  avgQueuePerApproach: number; // cumulative session mean vehicles/approach
+  currentQueuePerApproach: number; // instantaneous current stopped vehicles/approach
   peakQueuePerApproach: number; // vehicles
   throughputPerMin: number; // vehicles/min
   activeEvCount: number;
   lastEvTravelTime: number | null; // seconds
+  avgEvTravelTime: number | null; // mean across all completed EVs
+  evCompletedCount: number;
   evIntersectionsPreempted: number;
   closedCorridorCount: number;
   totalReroutes: number;
@@ -109,8 +114,10 @@ export interface SingleRunSummary {
   scenarioId: ScenarioId;
   seed: number;
   durationSeconds: number;
+  warmupSeconds: number;
   completedVehicles: number;
   activeAtEnd: number;
+  droppedSpawns: number;
   avgJourneyTime: number;
   avgQueuePerApproach: number;
   peakQueuePerApproach: number;
@@ -125,6 +132,7 @@ export interface SingleRunSummary {
 export interface BenchmarkResult {
   scenario: ScenarioDefinition;
   demandMultiplier: number;
+  seeds: number[];
   fixed: SingleRunSummary;
   adaptive: SingleRunSummary;
   deltas: {

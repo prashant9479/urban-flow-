@@ -92,7 +92,8 @@ describe('callouts', () => {
         speed: 0,
         spawnTime: 0,
         totalWaitTime: 0,
-        rerouteCount: 0,
+        currentIntersectionWait: 0,
+      rerouteCount: 0,
       };
       edge.vehicleIds.push(id);
     }
