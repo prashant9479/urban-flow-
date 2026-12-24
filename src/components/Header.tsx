@@ -1,17 +1,6 @@
-import React from 'react';
-import { Activity, BarChart3, BookOpen, Volume2, VolumeX } from 'lucide-react';
+import { SpeakerHigh, SpeakerSlash } from '@phosphor-icons/react';
 
-export type ActiveTab = 'live' | 'benchmark' | 'guide';
-
-interface HeaderProps {
-  activeTab: ActiveTab;
-  onSelectTab: (tab: ActiveTab) => void;
-  simTime: number;
-  activeVehicles: number;
-  mode: 'FIXED_BASELINE' | 'ADAPTIVE_COORDINATED';
-  soundEnabled: boolean;
-  onToggleSound: () => void;
-}
+export type ActiveTab = 'city' | 'results' | 'guide';
 
 export function formatSimTime(seconds: number): string {
   const mins = Math.floor(seconds / 60);
@@ -19,124 +8,54 @@ export function formatSimTime(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-export const Header: React.FC<HeaderProps> = ({
-  activeTab,
-  onSelectTab,
-  simTime,
-  activeVehicles,
-  mode,
-  soundEnabled,
-  onToggleSound,
-}) => {
-  const navItems: Array<{ id: ActiveTab; label: string; icon: React.ReactNode }> = [
-    { id: 'live', label: 'Live Map', icon: <Activity className="w-3.5 h-3.5" /> },
-    {
-      id: 'benchmark',
-      label: 'Compare Results',
-      icon: <BarChart3 className="w-3.5 h-3.5" />,
-    },
-    { id: 'guide', label: 'How It Works', icon: <BookOpen className="w-3.5 h-3.5" /> },
-  ];
+const TABS: { id: ActiveTab; label: string }[] = [
+  { id: 'city', label: 'City' },
+  { id: 'results', label: 'Results' },
+  { id: 'guide', label: 'How it works' },
+];
 
+interface HeaderProps {
+  activeTab: ActiveTab;
+  onSelectTab: (tab: ActiveTab) => void;
+  soundOn: boolean;
+  onToggleSound: () => void;
+}
+
+export function Header({ activeTab, onSelectTab, soundOn, onToggleSound }: HeaderProps) {
   return (
-    <header className="border-b border-[#E4DDD0] bg-[#FFFFFF]/90 backdrop-blur-sm sticky top-0 z-30 shrink-0">
-      <div className="max-w-[1480px] mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3 min-w-0">
-          <div
-            className="w-8 h-8 rounded-md border border-[#E4DDD0] bg-[#F6F3EC] flex items-center justify-center shrink-0"
-            aria-hidden="true"
-          >
-            <svg viewBox="0 0 24 24" className="w-4 h-4">
-              <line
-                x1="12"
-                y1="2"
-                x2="12"
-                y2="22"
-                stroke="#1C1B18"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-              />
-              <line
-                x1="2"
-                y1="12"
-                x2="22"
-                y2="12"
-                stroke="#1C1B18"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-              />
-              <circle cx="12" cy="12" r="3.4" fill="#2D5A4C" />
-              <circle cx="18.5" cy="12" r="1.8" fill="#C84B31" />
-            </svg>
-          </div>
-          <div className="flex items-baseline gap-2.5 truncate">
-            <h1 className="font-serif text-2xl tracking-tight text-[#1C1B18] leading-none">
-              UrbanFlow
-            </h1>
-            <span className="hidden sm:inline-block text-xs font-medium text-[#615D54] border-l border-[#E4DDD0] pl-2.5">
-              Smart City Traffic Simulator
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2.5">
-          <div className="hidden md:flex items-center gap-2 text-xs font-mono tabular-nums text-[#615D54] bg-[#F6F3EC] border border-[#E4DDD0] rounded-md px-2.5 py-1">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                mode === 'ADAPTIVE_COORDINATED' ? 'bg-[#2D5A4C]' : 'bg-[#D49A3A]'
+    <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 bg-plate px-4 py-2 shadow-sm shrink-0">
+      <div className="flex items-baseline gap-4">
+        <h1 className="text-2xl font-extrabold text-sign">UrbanFlow</h1>
+        <p className="hidden xl:block text-base text-ink-soft">
+          Two identical cities. Same traffic. Only the lights are different.
+        </p>
+      </div>
+      <div className="flex items-center gap-1">
+        <nav aria-label="Main" className="flex gap-1">
+          {TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              aria-current={activeTab === tab.id ? 'page' : undefined}
+              onClick={() => onSelectTab(tab.id)}
+              className={`min-h-11 rounded-xl px-3 text-base font-extrabold ${
+                activeTab === tab.id ? 'bg-sign text-white' : 'text-ink hover:bg-sky/40'
               }`}
-            />
-            <span>{formatSimTime(simTime)}</span>
-            <span className="text-[#E4DDD0]">|</span>
-            <span>{activeVehicles} cars</span>
-          </div>
-
-          <button
-            type="button"
-            onClick={onToggleSound}
-            title={soundEnabled ? 'Mute sound effects' : 'Enable traffic & siren sound'}
-            aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
-              soundEnabled
-                ? 'bg-[#FFFFFF] border-[#E4DDD0] text-[#1C1B18] hover:bg-[#F6F3EC]'
-                : 'bg-[#F6F3EC] border-[#E4DDD0] text-[#615D54] hover:text-[#1C1B18]'
-            }`}
-          >
-            {soundEnabled ? (
-              <Volume2 className="w-3.5 h-3.5 text-[#2D5A4C]" />
-            ) : (
-              <VolumeX className="w-3.5 h-3.5" />
-            )}
-            <span className="hidden sm:inline">
-              {soundEnabled ? 'Sound On' : 'Muted'}
-            </span>
-          </button>
-
-          <nav
-            aria-label="Primary sections"
-            className="flex items-center bg-[#F6F3EC] border border-[#E4DDD0] rounded-lg p-0.5"
-          >
-            {navItems.map((item) => {
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectTab(item.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[#FFFFFF] text-[#1C1B18] shadow-xs border border-[#E4DDD0]/80'
-                      : 'text-[#615D54] hover:text-[#1C1B18]'
-                  }`}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-        </div>
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+        <button
+          type="button"
+          aria-pressed={soundOn}
+          onClick={onToggleSound}
+          className="flex min-h-11 items-center gap-2 rounded-xl px-3 text-base hover:bg-sky/40"
+        >
+          {soundOn ? <SpeakerHigh weight="fill" size={20} /> : <SpeakerSlash weight="fill" size={20} />}
+          <span>{soundOn ? 'Sound on' : 'Sound off'}</span>
+        </button>
       </div>
     </header>
   );
-};
+}

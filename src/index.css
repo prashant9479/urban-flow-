@@ -1,82 +1,58 @@
 @import "tailwindcss";
-@import "@fontsource/instrument-serif/400.css";
-@import "@fontsource/instrument-serif/400-italic.css";
-@import "@fontsource/plus-jakarta-sans/400.css";
-@import "@fontsource/plus-jakarta-sans/500.css";
-@import "@fontsource/plus-jakarta-sans/600.css";
-@import "@fontsource/plus-jakarta-sans/700.css";
-@import "@fontsource/jetbrains-mono/400.css";
-@import "@fontsource/jetbrains-mono/500.css";
-@import "@fontsource/jetbrains-mono/600.css";
+@import "@fontsource-variable/overpass";
 
 @theme {
-  --color-bg-canvas: #F6F3EC;
-  --color-bg-surface: #FFFFFF;
-  --color-border-sand: #E4DDD0;
-  --color-ink-primary: #1C1B18;
-  --color-ink-muted: #615D54;
-  --color-signal-pine: #2D5A4C;
-  --color-signal-ochre: #D49A3A;
-  --color-signal-terracotta: #C84B31;
+  --color-sky: #9fd6ef;
+  --color-ink: #14212b;
+  --color-ink-soft: #42545f;
+  --color-sign: #0b57b7;
+  --color-sign-deep: #08448f;
+  --color-plate: #ffffff;
+  --color-line: #cfdde4;
+  --color-moving: #4aa3ea;
+  --color-waiting: #ffb81c;
+  --color-stuck: #f2392f;
 
-  --font-serif: "Instrument Serif", Georgia, Cambria, serif;
-  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: "Overpass Variable", system-ui, sans-serif;
 }
 
 @layer base {
   html,
   body {
     font-family: var(--font-sans);
-    background-color: var(--color-bg-canvas);
-    color: var(--color-ink-primary);
+    font-weight: 500;
+    background: var(--color-sky);
+    color: var(--color-ink);
   }
-
-  .tabular-nums {
-    font-variant-numeric: tabular-nums;
+  :focus-visible {
+    outline: 3px solid var(--color-sign);
+    outline-offset: 2px;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
   }
 }
 
-/* Custom subtle range slider styling matching editorial palette */
-input[type="range"].editorial-range {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 6px;
-  border-radius: 999px;
-  background: #E4DDD0;
-  outline: none;
-}
-
-input[type="range"].editorial-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #1C1B18;
-  border: 2px solid #FFFFFF;
-  box-shadow: 0 1px 3px rgba(28, 27, 24, 0.25);
-  cursor: pointer;
-  transition: transform 0.12s ease, background-color 0.12s ease;
-}
-
-input[type="range"].editorial-range::-webkit-slider-thumb:hover {
-  transform: scale(1.1);
-  background: #C84B31;
-}
-
-/* Subtle architectural scrollbar */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: #D8CFC0;
-  border-radius: 999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #BFB39F;
+/* Road-sign plate: solid face, thin inner border, 12px radius */
+@layer components {
+  .plate {
+    border-radius: 12px;
+    background: var(--color-plate);
+    color: var(--color-ink);
+    box-shadow: 0 2px 10px rgb(20 33 43 / 0.14);
+    position: relative;
+  }
+  .plate::after {
+    content: "";
+    position: absolute;
+    inset: 4px;
+    border: 2px solid currentColor;
+    border-radius: 8px;
+    opacity: 0.85;
+    pointer-events: none;
+  }
+  .plate-blue {
+    background: var(--color-sign);
+    color: #fff;
+  }
 }
