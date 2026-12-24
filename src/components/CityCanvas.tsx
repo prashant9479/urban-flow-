@@ -100,21 +100,28 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   const [hoveredCorridor, setHoveredCorridor] =
     useState<HoveredCorridor | null>(null);
 
-  // Aspect-filling coordinate transform so the city grid fills the full canvas area
+  // 1:1 uniform square coordinate transform centered in the canvas
   const getTransform = (cssWidth: number, cssHeight: number) => {
     const padX = 14;
-    const padY = 12;
-    const scaleX = Math.max(0.2, (cssWidth - padX * 2) / WORLD_SPAN);
-    const scaleY = Math.max(0.2, (cssHeight - padY * 2) / WORLD_SPAN);
-    const uScale = Math.min(scaleX, scaleY) * 1.14;
+    const padY = 10;
+    const scale = Math.max(
+      0.2,
+      Math.min(
+        (cssWidth - padX * 2) / WORLD_SPAN,
+        (cssHeight - padY * 2) / WORLD_SPAN
+      )
+    );
+    const gridPx = WORLD_SPAN * scale;
+    const offsetX = (cssWidth - gridPx) / 2;
+    const offsetY = (cssHeight - gridPx) / 2;
+    const uScale = scale * 1.08;
     return {
-      padX,
-      padY,
-      scaleX,
-      scaleY,
+      offsetX,
+      offsetY,
+      scale,
       uScale,
-      toScreenX: (wx: number) => padX + (wx - WORLD_MIN) * scaleX,
-      toScreenY: (wy: number) => padY + (wy - WORLD_MIN) * scaleY,
+      toScreenX: (wx: number) => offsetX + (wx - WORLD_MIN) * scale,
+      toScreenY: (wy: number) => offsetY + (wy - WORLD_MIN) * scale,
     };
   };
 
@@ -124,9 +131,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     const rect = canvas.getBoundingClientRect();
     const sx = clientX - rect.left;
     const sy = clientY - rect.top;
-    const { padX, padY, scaleX, scaleY } = getTransform(rect.width, rect.height);
-    const wx = WORLD_MIN + (sx - padX) / scaleX;
-    const wy = WORLD_MIN + (sy - padY) / scaleY;
+    const { offsetX, offsetY, scale } = getTransform(rect.width, rect.height);
+    const wx = WORLD_MIN + (sx - offsetX) / scale;
+    const wy = WORLD_MIN + (sy - offsetY) / scale;
 
     const engine = engineRef.current;
     const graph = engine.graph;
@@ -362,7 +369,113 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       const roadHalf = roadWidth / 2;
       const laneOffset = 7.4 * uScale;
 
-      // 1. Realistic City Blocks filling the full rectangular grid
+      // 0. Outer city context blocks & continuous highway extensions filling wide margins
+      const gridLeft = toScreenX(20);
+      const gridRight = toScreenX(700);
+      const rowYs = [120, 280, 440, 600].map(toScreenY);
+      const colXs = [120, 280, 440, 600].map(toScreenX);
+
+      // Subtle outer urban park & block context on left/right wings
+      const wingCols = [
+        { x1: 10, x2: Math.max(10, gridLeft - roadHalf - 6) },
+        { x1: Math.min(width - 10, gridRight + roadHalf + 6), x2: width - 10 },
+      ];
+      for (const wing of wingCols) {
+        if (wing.x2 - wing.x1 < 22) continue;
+        for (let r = 0; r < 3; r++) {
+          const wy1 = rowYs[r] + roadHalf + 4;
+          const wy2 = rowYs[r + 1] - roadHalf - 4;
+          const wh = wy2 - wy1;
+          if (wh < 20) continue;
+          ctx.fillStyle = '#EAE4D7';
+          ctx.strokeStyle = '#DBD3C3';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(wing.x1, wy1, wing.x2 - wing.x1, wh, 6 * uScale);
+          ctx.fill();
+          ctx.stroke();
+
+          // Subtle landscaped greenery & outer roof silhouettes
+          ctx.fillStyle = 'rgba(93, 128, 114, 0.22)';
+          ctx.beginPath();
+          ctx.arc(wing.x1 + (wing.x2 - wing.x1) * 0.25, wy1 + wh * 0.3, 5 * uScale, 0, Math.PI * 2);
+          ctx.arc(wing.x1 + (wing.x2 - wing.x1) * 0.72, wy1 + wh * 0.7, 4.5 * uScale, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Continuous East/West outer avenue approach extensions to canvas edges
+      for (const ry of rowYs) {
+        if (gridLeft > 2) {
+          ctx.strokeStyle = '#CFC7B6';
+          ctx.lineWidth = roadWidth + 3;
+          ctx.beginPath();
+          ctx.moveTo(0, ry);
+          ctx.lineTo(gridLeft, ry);
+          ctx.stroke();
+          ctx.strokeStyle = asphaltPattern ?? '#2B2A27';
+          ctx.lineWidth = roadWidth;
+          ctx.beginPath();
+          ctx.moveTo(0, ry);
+          ctx.lineTo(gridLeft, ry);
+          ctx.stroke();
+          ctx.save();
+          ctx.strokeStyle = 'rgba(244, 236, 214, 0.35)';
+          ctx.lineWidth = 1.1;
+          ctx.setLineDash([6, 6]);
+          ctx.beginPath();
+          ctx.moveTo(0, ry);
+          ctx.lineTo(gridLeft, ry);
+          ctx.stroke();
+          ctx.restore();
+        }
+        if (gridRight < width - 2) {
+          ctx.strokeStyle = '#CFC7B6';
+          ctx.lineWidth = roadWidth + 3;
+          ctx.beginPath();
+          ctx.moveTo(gridRight, ry);
+          ctx.lineTo(width, ry);
+          ctx.stroke();
+          ctx.strokeStyle = asphaltPattern ?? '#2B2A27';
+          ctx.lineWidth = roadWidth;
+          ctx.beginPath();
+          ctx.moveTo(gridRight, ry);
+          ctx.lineTo(width, ry);
+          ctx.stroke();
+          ctx.save();
+          ctx.strokeStyle = 'rgba(244, 236, 214, 0.35)';
+          ctx.lineWidth = 1.1;
+          ctx.setLineDash([6, 6]);
+          ctx.beginPath();
+          ctx.moveTo(gridRight, ry);
+          ctx.lineTo(width, ry);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+      // Subtle top/bottom edge continuation for N/S avenues
+      const gridTop = toScreenY(20);
+      const gridBottom = toScreenY(700);
+      for (const cx of colXs) {
+        if (gridTop > 1) {
+          ctx.strokeStyle = asphaltPattern ?? '#2B2A27';
+          ctx.lineWidth = roadWidth;
+          ctx.beginPath();
+          ctx.moveTo(cx, 0);
+          ctx.lineTo(cx, gridTop);
+          ctx.stroke();
+        }
+        if (gridBottom < height - 1) {
+          ctx.strokeStyle = asphaltPattern ?? '#2B2A27';
+          ctx.lineWidth = roadWidth;
+          ctx.beginPath();
+          ctx.moveTo(cx, gridBottom);
+          ctx.lineTo(cx, height);
+          ctx.stroke();
+        }
+      }
+
+      // 1. Realistic 1:1 Square City Blocks
       const blockStarts = [120, 280, 440];
       const curbPad = 3 * uScale;
       for (let r = 0; r < blockStarts.length; r++) {

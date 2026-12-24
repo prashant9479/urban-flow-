@@ -7,7 +7,7 @@ import { ControlPanel } from './components/ControlPanel';
 import { GuideView } from './components/GuideView';
 import { type ActiveTab, Header } from './components/Header';
 import { KpiStrip } from './components/KpiStrip';
-import { runSeededABBenchmark } from './engine/benchmark';
+import { runMultiSeedABBenchmark } from './engine/benchmark';
 import { UrbanFlowEngine } from './engine/simulation';
 import type {
   BenchmarkResult,
@@ -23,10 +23,11 @@ export function App() {
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [speed, setSpeed] = useState<1 | 2 | 4>(1);
   const [demandMultiplier, setDemandMultiplier] = useState<number>(1.0);
+  const [debouncedDemand, setDebouncedDemand] = useState<number>(1.0);
   const [roadClosureMode, setRoadClosureMode] = useState<boolean>(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [benchmarkNonce, setBenchmarkNonce] = useState<number>(0);
+  const [benchmarkTrial, setBenchmarkTrial] = useState<number>(0);
 
   const engineRef = useRef<UrbanFlowEngine>(
     new UrbanFlowEngine({
@@ -36,8 +37,20 @@ export function App() {
     })
   );
 
+  // Synchronized live FIXED_BASELINE twin engine for true live A/B % deltas
+  const shadowFixedRef = useRef<UrbanFlowEngine>(
+    new UrbanFlowEngine({
+      mode: 'FIXED_BASELINE',
+      scenarioId: 'SC-01',
+      demandMultiplier: 1.0,
+    })
+  );
+
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(() =>
     engineRef.current.getTelemetrySnapshot()
+  );
+  const [liveBaseline, setLiveBaseline] = useState<TelemetrySnapshot>(() =>
+    shadowFixedRef.current.getTelemetrySnapshot()
   );
 
   const toastTimerRef = useRef<number | null>(null);
@@ -51,11 +64,24 @@ export function App() {
     }, 3200);
   }, []);
 
-  // Deterministic 180s A/B benchmark reference for current scenario & demand
+  // Debounce slider demand updates before running multi-seed benchmark (prevents UI lag)
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedDemand(demandMultiplier);
+    }, 220);
+    return () => window.clearTimeout(t);
+  }, [demandMultiplier]);
+
+  // Multi-seed (3-trial) benchmark with 30s warmup for Compare Results & export
   const benchmarkResult: BenchmarkResult = useMemo(() => {
-    void benchmarkNonce;
-    return runSeededABBenchmark(scenarioId, 180, demandMultiplier);
-  }, [scenarioId, demandMultiplier, benchmarkNonce]);
+    return runMultiSeedABBenchmark(
+      scenarioId,
+      180,
+      debouncedDemand,
+      benchmarkTrial,
+      30
+    );
+  }, [scenarioId, debouncedDemand, benchmarkTrial]);
 
   // Fixed-timestep simulation runner (dt = 0.1s -> 100ms at 1x)
   useEffect(() => {
@@ -65,6 +91,7 @@ export function App() {
       const stepsPerTick = speed;
       for (let i = 0; i < stepsPerTick; i++) {
         engineRef.current.step();
+        shadowFixedRef.current.step();
       }
     }, intervalMs);
 
@@ -84,11 +111,13 @@ export function App() {
     };
   }, []);
 
-  // React polls lightweight telemetry snapshot every 250ms & syncs ambient audio
+  // React polls lightweight telemetry snapshots every 250ms & syncs ambient audio
   useEffect(() => {
     const poll = window.setInterval(() => {
       const snap = engineRef.current.getTelemetrySnapshot();
+      const baseSnap = shadowFixedRef.current.getTelemetrySnapshot();
       setTelemetry(snap);
+      setLiveBaseline(baseSnap);
       soundEngine.updateTrafficState(
         isPlaying && activeTab === 'live',
         snap.activeVehicleCount,
@@ -98,14 +127,20 @@ export function App() {
     return () => window.clearInterval(poll);
   }, [isPlaying, activeTab]);
 
-  const resetEngine = useCallback(
+  const resetEngines = useCallback(
     (nextMode: ControlMode, nextScenario: ScenarioId, nextDemand: number) => {
       engineRef.current = new UrbanFlowEngine({
         mode: nextMode,
         scenarioId: nextScenario,
         demandMultiplier: nextDemand,
       });
+      shadowFixedRef.current = new UrbanFlowEngine({
+        mode: 'FIXED_BASELINE',
+        scenarioId: nextScenario,
+        demandMultiplier: nextDemand,
+      });
       setTelemetry(engineRef.current.getTelemetrySnapshot());
+      setLiveBaseline(shadowFixedRef.current.getTelemetrySnapshot());
     },
     []
   );
@@ -119,20 +154,23 @@ export function App() {
   const handleChangeScenario = useCallback(
     (nextScenario: ScenarioId) => {
       setScenarioId(nextScenario);
-      resetEngine(mode, nextScenario, demandMultiplier);
+      setBenchmarkTrial(0);
+      resetEngines(mode, nextScenario, demandMultiplier);
     },
-    [mode, demandMultiplier, resetEngine]
+    [mode, demandMultiplier, resetEngines]
   );
 
   const handleChangeDemand = useCallback((val: number) => {
     setDemandMultiplier(val);
     engineRef.current.setDemandMultiplier(val);
+    shadowFixedRef.current.setDemandMultiplier(val);
     setTelemetry(engineRef.current.getTelemetrySnapshot());
+    setLiveBaseline(shadowFixedRef.current.getTelemetrySnapshot());
   }, []);
 
   const handleReset = useCallback(() => {
-    resetEngine(mode, scenarioId, demandMultiplier);
-  }, [mode, scenarioId, demandMultiplier, resetEngine]);
+    resetEngines(mode, scenarioId, demandMultiplier);
+  }, [mode, scenarioId, demandMultiplier, resetEngines]);
 
   const handleToggleCorridor = useCallback(
     (corridorId: string) => {
@@ -142,9 +180,11 @@ export function App() {
         soundEngine.playErrorBeep();
         showToast(res.message);
       } else {
+        shadowFixedRef.current.toggleCorridorStatus(corridorId);
         soundEngine.playRoadToggle(res.status === 'CLOSED');
       }
       setTelemetry(engineRef.current.getTelemetrySnapshot());
+      setLiveBaseline(shadowFixedRef.current.getTelemetrySnapshot());
     },
     [showToast]
   );
@@ -152,8 +192,17 @@ export function App() {
   const handleDispatchEmergency = useCallback(() => {
     soundEngine.unlock();
     soundEngine.playEmergencyDispatch();
-    engineRef.current.dispatchEmergencyVehicle();
+    const ev = engineRef.current.dispatchEmergencyVehicle();
+    if (ev) {
+      shadowFixedRef.current.dispatchEmergencyVehicle(
+        `PE-${ev.originNodeId.slice(2)}-IN`,
+        ev.destNodeId
+      );
+    } else {
+      shadowFixedRef.current.dispatchEmergencyVehicle();
+    }
     setTelemetry(engineRef.current.getTelemetrySnapshot());
+    setLiveBaseline(shadowFixedRef.current.getTelemetrySnapshot());
   }, []);
 
   const handleToggleSound = useCallback(() => {
@@ -223,7 +272,6 @@ export function App() {
                   onToggleRoadClosureMode={() => setRoadClosureMode((v) => !v)}
                   onChangeDemandMultiplier={handleChangeDemand}
                   onRunBenchmarkShortcut={() => {
-                    setBenchmarkNonce((n) => n + 1);
                     setActiveTab('benchmark');
                   }}
                 />
@@ -232,6 +280,7 @@ export function App() {
 
             <KpiStrip
               telemetry={telemetry}
+              liveBaseline={liveBaseline}
               referenceBenchmark={benchmarkResult}
             />
           </div>
@@ -244,7 +293,7 @@ export function App() {
             result={benchmarkResult}
             onSelectScenario={handleChangeScenario}
             onChangeDemandMultiplier={handleChangeDemand}
-            onRunBenchmark={() => setBenchmarkNonce((n) => n + 1)}
+            onRunBenchmark={() => setBenchmarkTrial((n) => n + 1)}
           />
         )}
 

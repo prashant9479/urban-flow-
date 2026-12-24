@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { benchmarkToCsv, runSeededABBenchmark } from '../benchmark';
+import {
+  benchmarkToCsv,
+  runMultiSeedABBenchmark,
+  runSeededABBenchmark,
+} from '../benchmark';
 import { canCloseCorridor } from '../network';
 import { CAR_LENGTH_M, MIN_GAP_M, UrbanFlowEngine } from '../simulation';
 
@@ -118,6 +122,27 @@ describe('UrbanFlow Simulation Engine & Validation Plan (Section 7)', () => {
         }
       }
     }
+  });
+
+  it('FIXED_BASELINE reroutes at stop line when encountering a closed road (no permanent freeze)', () => {
+    const engine = new UrbanFlowEngine({
+      mode: 'FIXED_BASELINE',
+      scenarioId: 'SC-02',
+      seed: 202602,
+    });
+    engine.stepSeconds(180);
+    const snap = engine.getTelemetrySnapshot();
+    expect(snap.totalReroutes).toBeGreaterThan(0);
+    expect(snap.completedVehicleCount).toBeGreaterThan(60);
+  });
+
+  it('Multi-seed benchmark averages 3 seeds with 30s warmup and produces distinct trials', () => {
+    const trial0 = runMultiSeedABBenchmark('SC-01', 90, 1.0, 0, 30);
+    const trial1 = runMultiSeedABBenchmark('SC-01', 90, 1.0, 1, 30);
+    expect(trial0.seeds).toEqual([202601, 202602, 202603]);
+    expect(trial1.seeds).toEqual([202611, 202612, 202613]);
+    expect(trial0.fixed.warmupSeconds).toBe(30);
+    expect(trial0.deltas.avgQueuePct).toBeLessThan(0);
   });
 
   it('Exports valid CSV benchmark report', () => {
